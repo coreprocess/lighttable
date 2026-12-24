@@ -95,8 +95,15 @@ export function totalBytes({ files }: Selection): number {
 /** What the artifact opens with, by the rules of the server. */
 export function startOf({ files }: Selection): string | undefined {
     const paths = files.map(({ path }) => path);
-    if (paths.length === 1 || paths.includes(START)) {
-        return paths.length === 1 ? paths[0] : START;
+    const [first = ''] = paths;
+    if (paths.length === 1) {
+        return first;
+    }
+    const folder = first.slice(0, first.indexOf('/') + 1);
+    const isOneFolder = paths.every((path) => path.startsWith(folder));
+    const index = [START, ...(isOneFolder ? [folder + START] : [])].find((path) => paths.includes(path));
+    if (index !== undefined) {
+        return index;
     }
     const pages = paths.filter((path) => !path.includes('/') && /\.html?$/i.test(path));
     return pages.length === 1 ? pages[0] : undefined;
@@ -111,6 +118,13 @@ export function titleOf({ name, isFolder }: Selection): string {
 export function problemOf(selection: Selection, limits: Limits, { upload }: Texts, formats: Formats) {
     if (selection.files.length > limits.files) {
         return upload.tooManyFiles(limits.files);
+    }
+    const paths = new Set<string>();
+    for (const { path } of selection.files) {
+        if (paths.has(path)) {
+            return upload.twice(path);
+        }
+        paths.add(path);
     }
     const large = selection.files.find(({ file }) => file.size > limits.file_bytes);
     if (large !== undefined) {

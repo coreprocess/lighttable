@@ -66,7 +66,7 @@ const ICONS: Record<Kind, ReactElement> = {
 
 type Props = { files: ArtifactFile[]; chosen?: string; onChoose: (path: string) => void };
 
-/** The files of an artifact that has no page to begin with. */
+/** The files of an artifact. */
 export function FileList({ files, chosen, onChoose }: Props) {
     const styles = useStyles();
     const { texts, formats } = useWords();

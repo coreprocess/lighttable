@@ -2,6 +2,8 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    fmt,
+    str::FromStr,
     time::Duration,
 };
 
@@ -57,9 +59,48 @@ pub enum View {
 pub struct Query<'a> {
     /// Part of the title.
     pub text: &'a str,
-    /// Goes on after this artifact.
-    pub after: Option<&'a str>,
+    /// Goes on after this place.
+    pub after: Option<Cursor>,
     pub limit: u32,
+}
+
+/// A place in a list that begins with what changed last. It stays where it is when the artifact there is changed or
+/// deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cursor {
+    pub changed_at: Timestamp,
+    pub id: String,
+}
+
+impl fmt::Display for Cursor {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{},{}", self.changed_at, self.id)
+    }
+}
+
+impl FromStr for Cursor {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        let place = text.split_once(',').and_then(|(changed_at, id)| {
+            Some(Self {
+                changed_at: Timestamp::parse(changed_at)?,
+                id: id.to_owned(),
+            })
+        });
+        place.ok_or_else(|| Error::invalid("after: the value of 'next' in the page before"))
+    }
+}
+
+impl Query<'_> {
+    /// The two values a query compares with; nothing on the first page.
+    pub(crate) fn place(&self) -> (Option<OffsetDateTime>, Option<&str>) {
+        let place = self.after.as_ref();
+        (
+            place.map(|place| place.changed_at.into()),
+            place.map(|place| place.id.as_str()),
+        )
+    }
 }
 
 /// An artifact whose row the transaction holds.
@@ -138,6 +179,7 @@ pub(crate) async fn facts_of(
         access: String,
         name: Option<String>,
         mail: Option<String>,
+        is_gone: bool,
     }
     #[derive(FromRow)]
     struct PassRow {
@@ -148,9 +190,10 @@ pub(crate) async fn facts_of(
         from_id: String,
         from_name: Option<String>,
         access: String,
+        is_gone: bool,
     }
     let grants: Vec<GrantRow> = sqlx::query_as(
-        "select g.artifact_id, g.kind, g.recipient_id, g.access, p.name, p.mail
+        "select g.artifact_id, g.kind, g.recipient_id, g.access, p.name, p.mail, p.gone_since is not null as is_gone
          from grants g left join principals p on p.kind = g.kind and p.id = g.recipient_id
          where g.artifact_id = any($1)
          order by array_position(array['person', 'group', 'organisation', 'crew'], g.kind), p.name, g.recipient_id",
@@ -160,7 +203,8 @@ pub(crate) async fn facts_of(
     .await
     .map_err(Error::internal)?;
     let passes: Vec<PassRow> = sqlx::query_as(
-        "select s.artifact_id, s.crew_id, c.name as crew_name, s.from_kind, s.from_id, f.name as from_name, s.access
+        "select s.artifact_id, s.crew_id, c.name as crew_name, s.from_kind, s.from_id, f.name as from_name, s.access,
+             f.gone_since is not null as is_gone
          from passes s
          left join principals c on c.kind = 'crew' and c.id = s.crew_id
          left join principals f on f.kind = s.from_kind and f.id = s.from_id
@@ -172,15 +216,23 @@ pub(crate) async fn facts_of(
     .map_err(Error::internal)?;
     let mut facts: HashMap<String, Facts> = HashMap::new();
     for row in grants {
+        let theirs = facts.entry(row.artifact_id).or_default();
+        if row.is_gone {
+            theirs.gone.insert(row.recipient_id.clone());
+        }
         let grant = Grant {
             to: known(Recipient::from_parts(&row.kind, &row.recipient_id))?,
             name: row.name.unwrap_or_default(),
             mail: row.mail,
             right: known(Right::from_name(&row.access))?,
         };
-        facts.entry(row.artifact_id).or_default().grants.push(grant);
+        theirs.grants.push(grant);
     }
     for row in passes {
+        let theirs = facts.entry(row.artifact_id).or_default();
+        if row.is_gone {
+            theirs.gone.insert(row.from_id.clone());
+        }
         let pass = Pass {
             crew_id: row.crew_id,
             crew_name: row.crew_name.unwrap_or_default(),
@@ -188,7 +240,7 @@ pub(crate) async fn facts_of(
             from_name: row.from_name.unwrap_or_default(),
             right: known(Right::from_name(&row.access))?,
         };
-        facts.entry(row.artifact_id).or_default().passes.push(pass);
+        theirs.passes.push(pass);
     }
     Ok(facts)
 }
@@ -207,7 +259,7 @@ async fn assembled(connection: &mut PgConnection, rows: Vec<ArtifactRow>) -> Res
     .map_err(Error::internal)?;
     let versions: Result<HashMap<String, Version>> = versions
         .into_iter()
-        .map(|row| Ok((row.artifact_id.clone(), row.into_version(None)?)))
+        .map(|row| Ok((row.artifact_id.clone(), row.into_version()?)))
         .collect();
     let mut versions = versions?;
     rows.into_iter()
@@ -335,7 +387,7 @@ impl Db {
 
     /// Those of the artifacts that are there.
     pub async fn artifacts(&self, ids: &[String]) -> Result<Vec<Artifact>> {
-        let mut connection = self.pool.acquire().await.map_err(Error::internal)?;
+        let mut connection = self.snapshot().await?;
         let rows: Vec<ArtifactRow> =
             sqlx::query_as("select * from artifacts where id = any($1) and expires_at > now()")
                 .bind(ids)
@@ -370,7 +422,8 @@ impl Db {
             View::Shared => "shared",
             View::All => "all",
         };
-        let mut connection = self.pool.acquire().await.map_err(Error::internal)?;
+        let (changed_at, id) = query.place();
+        let mut connection = self.snapshot().await?;
         let rows: Vec<ArtifactRow> = sqlx::query_as(
             "select a.* from artifacts a
              where a.id in (
@@ -382,15 +435,15 @@ impl Db {
                            when 'shared' then a.owner_id is distinct from $1
                            else true end
                and strpos(lower(a.title), lower($4)) > 0
-               and ($5::text is null
-                    or (a.changed_at, a.id) < (select changed_at, id from artifacts where id = $5))
-             order by a.changed_at desc, a.id desc limit $6",
+               and ($5::timestamptz is null or (a.changed_at, a.id) < ($5, $6))
+             order by a.changed_at desc, a.id desc limit $7",
         )
         .bind(person_id)
         .bind(groups)
         .bind(view)
         .bind(query.text)
-        .bind(query.after)
+        .bind(changed_at)
+        .bind(id)
         .bind(i64::from(query.limit))
         .fetch_all(&mut *connection)
         .await
@@ -401,7 +454,7 @@ impl Db {
     /// Everything a crew was given or made, the ones changed last first. Whether a pass still works is for the
     /// caller to check.
     pub async fn artifacts_of_crew(&self, crew_id: &str) -> Result<Vec<Artifact>> {
-        let mut connection = self.pool.acquire().await.map_err(Error::internal)?;
+        let mut connection = self.snapshot().await?;
         let rows: Vec<ArtifactRow> = sqlx::query_as(
             "select a.* from artifacts a where a.expires_at > now() and a.id in (
                  select artifact_id from grants where kind = 'crew' and recipient_id = $1
@@ -443,7 +496,8 @@ impl Db {
         commit(tx).await
     }
 
-    /// Moves the end to `stay` from now, or as far as the terms allow. An earlier end than now set is possible, too.
+    /// Moves the end to `stay` from now, or as far as the terms allow. An earlier end is possible, too; an end that
+    /// was set under longer terms does not move by itself.
     pub async fn extend(
         &self,
         asking: Asking<'_>,
@@ -453,9 +507,10 @@ impl Db {
         let mut tx = self.begin().await?;
         let artifact = locked(&mut tx, id).await?;
         artifact.check(asking, Right::Edit)?;
-        let longest = artifact.terms.longest(artifact.facts.is_open_to_people());
-        let stay = stay.map_or(longest, |stay| stay.min(longest));
-        let end = Timestamp::now() + stay;
+        let now = Timestamp::now();
+        let longest = now + artifact.terms.longest(artifact.facts.is_open_to_people());
+        let latest = longest.max(artifact.row.expires_at.into());
+        let end = stay.map_or(latest, |stay| (now + stay).min(latest));
         sqlx::query("update artifacts set expires_at = $2 where id = $1")
             .bind(id)
             .bind(OffsetDateTime::from(end))

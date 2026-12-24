@@ -21,7 +21,9 @@ const nothing = async () => undefined;
 
 /** Everyone says who they are; each tab can be somebody else. */
 function openSignIn(people: OpenPerson[]): SignIn {
-    const id = sessionStorage.getItem(CHOSEN) ?? people[0]?.id;
+    const chosen = sessionStorage.getItem(CHOSEN);
+    // another server at this address can have other people
+    const id = (people.find((person) => person.id === chosen) ?? people[0])?.id;
     return {
         people,
         isFresh: false,

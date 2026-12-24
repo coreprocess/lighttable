@@ -2,7 +2,7 @@ import { Avatar, Divider, makeStyles, Subtitle2, Switch, Text } from '@fluentui/
 import { BotRegular, EditRegular, LinkRegular, OrganizationRegular, PeopleRegular } from '@fluentui/react-icons';
 import { useMutation } from '@tanstack/react-query';
 import { answer } from '@this/lighttable-api/client.ts';
-import type { ArtifactDetails, Grant, Recipient, Right } from '@this/lighttable-api/types.ts';
+import type { ArtifactDetails, Grant, Pass, Recipient, Right } from '@this/lighttable-api/types.ts';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api } from '../api.ts';
@@ -39,7 +39,7 @@ async function carryOut(id: string, { to, right }: Change) {
 export function SharePanel({ artifact, onClose }: { artifact: ArtifactDetails; onClose: () => void }) {
     const styles = useStyles();
     const layout = useLayoutStyles();
-    const { texts } = useWords();
+    const { texts, formats } = useWords();
     const { share } = texts;
     const { me } = usePerson();
     const navigate = useNavigate();
@@ -58,6 +58,18 @@ export function SharePanel({ artifact, onClose }: { artifact: ArtifactDetails; o
     const everyone = grants.find(({ kind }) => kind === 'organisation');
     const people = grants.filter(({ kind }) => kind === 'person' || kind === 'group');
     const crews = grants.filter(({ kind }) => kind === 'crew');
+    const givers = (crewId: string) => {
+        const names = passes.filter(({ crew_id }) => crew_id === crewId).map(({ from_name }) => from_name);
+        return names.length === 0 ? undefined : share.through(formats.names(names));
+    };
+    // crews that have it only through others: one row each, with the stronger right
+    const reached = new Map<string, Pass>();
+    for (const pass of passes) {
+        const isListed = crews.some((grant) => recipientId(grant) === pass.crew_id);
+        if (!isListed && reached.get(pass.crew_id)?.right !== 'edit') {
+            reached.set(pass.crew_id, pass);
+        }
+    }
 
     const detailOf = (grant: Grant): string | undefined => {
         if (grant.kind === 'group') {
@@ -96,7 +108,12 @@ export function SharePanel({ artifact, onClose }: { artifact: ArtifactDetails; o
             key={recipientId(grant)}
             picture={crewPicture}
             name={grant.name}
-            detail={creator.kind === 'crew' && creator.id === recipientId(grant) ? share.created : undefined}
+            detail={[
+                creator.kind === 'crew' && creator.id === recipientId(grant) ? share.created : undefined,
+                givers(recipientId(grant)),
+            ]
+                .filter((part) => part !== undefined)
+                .join(' · ')}
             right={grant.right}
             isDisabled={change.isPending}
             onChange={(right) => change.mutate({ to: grant, right })}
@@ -147,12 +164,12 @@ export function SharePanel({ artifact, onClose }: { artifact: ArtifactDetails; o
                 )}
                 <ul className={styles.list}>
                     {crews.map(crewRow)}
-                    {passes.map(({ crew_id, crew_name, from, from_name, right }) => (
+                    {[...reached.values()].map(({ crew_id, crew_name, right }) => (
                         <ShareRow
-                            key={`${crew_id} ${from.id}`}
+                            key={crew_id}
                             picture={crewPicture}
                             name={crew_name}
-                            detail={share.through(from_name)}
+                            detail={givers(crew_id)}
                             right={right}
                             isDisabled={change.isPending}
                             onRemove={() => change.mutate({ to: { kind: 'crew', id: crew_id } })}

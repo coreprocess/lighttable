@@ -1,7 +1,7 @@
 //! The tools of the MCP server.
 
 use lighttable_core::{
-    access::{Grant, Recipient, Right},
+    access::{Grant, Pass, Recipient, Right},
     artifact::File,
 };
 use lighttable_db::artifacts::{New, View};
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     AppState, actions,
-    error::{ApiError, ApiResult},
+    error::{ApiError, ApiResult, ErrorKind},
     identity::Caller,
     routes::artifacts::page,
     shape::{Details, Summary},
@@ -55,7 +55,7 @@ const TOOLS: [Definition; 8] = [
                 "view": {"type": "string", "enum": views, "description": "mine: your user's own. shared: those of \
                     others. all when absent."},
                 "title": {"type": "string", "description": "Part of the title."},
-                "after": {"type": "string", "description": "The last ID of the page before."},
+                "after": {"type": "string", "description": "'next' of the page before."},
             });
             (input, &[])
         },
@@ -86,8 +86,8 @@ const TOOLS: [Definition; 8] = [
             let input = json!({
                 "title": {"type": "string", "description": "For a new artifact."},
                 "artifact": {"type": "string", "description": format!("To replace its files: {ID}")},
-                "based_on": {"type": "integer", "description": "The version you worked from. The upload is refused if \
-                    somebody replaced it meanwhile."},
+                "based_on": {"type": "integer", "description": "The version you worked from, from get_artifact; \
+                    required to replace files. The upload is refused if somebody replaced it meanwhile."},
                 "keep_files": {"type": "boolean", "description": "Start with the files of the current version instead \
                     of none."},
                 "keep_days": {"type": "integer", "description": "How long a new artifact stays. As long as possible \
@@ -115,7 +115,7 @@ const TOOLS: [Definition; 8] = [
     Definition {
         tool: Tool::FindRecipients,
         name: "find_recipients",
-        description: "Finds people and groups of the organisation by name or mail address, to share with.",
+        description: "Finds people of the organisation by name or mail address, and groups by name, to share with.",
         input: || {
             let search = json!({"type": "string", "description": "At least two characters."});
             (json!({"search": search}), &["search"])
@@ -285,10 +285,19 @@ async fn list(state: &AppState, caller: &Caller, input: List) -> ApiResult<Vec<S
         Some("shared") => View::Shared,
         Some(_) => return Err(ApiError::invalid("view: all, mine or shared")),
     };
-    let page = page(&input.title, input.after.as_deref(), None);
+    let page = page(&input.title, input.after.as_deref(), None)?;
     let found = actions::list(state, caller, view, page).await?;
-    let found: Vec<Value> = found.iter().map(summary_of).collect();
-    Ok(pretty(&json!({"artifacts": found})))
+    let artifacts: Vec<Value> = found.summaries.iter().map(summary_of).collect();
+    let mut facts = json!({"artifacts": artifacts});
+    if let Some(next) = found.next {
+        facts["next"] = next.to_string().into();
+    }
+    if found.is_incomplete {
+        facts["note"] = "The directory of the organisation did not answer. What was shared with a group of your user \
+            can be missing."
+            .into();
+    }
+    Ok(pretty(&facts))
 }
 
 fn summary_of(artifact: &Summary) -> Value {
@@ -317,6 +326,17 @@ fn details_of(details: &Details) -> Value {
     let file = |file: &File| json!({"path": file.path, "bytes": file.size});
     let files = details.files.iter().take(MAX_FILES_SHOWN).map(file);
     facts["file_list"] = files.collect::<Vec<_>>().into();
+    if details.files.len() > MAX_FILES_SHOWN {
+        let note = format!(
+            "file_list has only the first {MAX_FILES_SHOWN} files; the manifest of download_artifact has all."
+        );
+        facts["note"] = note.into();
+    }
+    let pass = |pass: &Pass| json!({"crew": pass.crew_name, "right": pass.right, "given_by": pass.from_name});
+    let passes = details.summary.passes.iter().map(pass);
+    if details.summary.right == Right::Edit {
+        facts["given_to_crews_in_messages"] = passes.collect::<Vec<_>>().into();
+    }
     facts
 }
 
@@ -334,7 +354,7 @@ struct Upload {
 async fn upload(state: &AppState, caller: &Caller, input: Upload) -> ApiResult<Vec<String>> {
     let id = match (&input.artifact, &input.title) {
         (Some(artifact), None) if input.keep_days.is_none() => id_of(state, artifact),
-        (None, Some(title)) => {
+        (None, Some(title)) if input.based_on.is_none() && !input.keep_files => {
             let new = New {
                 title,
                 keep_hours: input
@@ -346,18 +366,25 @@ async fn upload(state: &AppState, caller: &Caller, input: Upload) -> ApiResult<V
         }
         _ => {
             return Err(ApiError::invalid(
-                "Name either a title and perhaps keep_days for a new artifact, or the artifact to replace.",
+                "Name either a title and perhaps keep_days for a new artifact, or the artifact to replace with \
+                 based_on and perhaps keep_files.",
             ));
         }
     };
     let link = actions::upload_link(state, caller, &id, input.based_on, input.keep_files).await?;
     let url = &link.url;
+    // whoever only adds files does not know how many there are together
+    let body = if input.keep_files {
+        ""
+    } else {
+        " --json '{\"files\": <count>, \"bytes\": <sum of sizes>}'"
+    };
     let facts = json!({
         "id": id, "address": state.config.artifact_address(&id), "upload_link": url,
         "link_expires_at": link.expires_at, "replaces_version": link.version,
         "how": [
             format!("For every file: curl -fsS -T <file> '{url}/files/<path in the artifact, percent-encoded>'"),
-            format!("At the end: curl -fsS -X POST --json '{{\"files\": <count>, \"bytes\": <sum of sizes>}}' '{url}/complete'"),
+            format!("At the end: curl -fsS -X POST{body} '{url}/complete'"),
         ],
         "note": "The link is a secret: it works for an hour without a sign-in. Give people the address instead.",
     });
@@ -410,10 +437,12 @@ async fn share(state: &AppState, caller: &Caller, input: Share) -> ApiResult<Vec
         ("none", None) => actions::unshare(state, caller, &id, &to).await?,
         _ => return Err(ApiError::invalid("right: read, edit or none")),
     }
-    let details = actions::details(state, caller, &id).await;
-    // the person may just have given up their own right
-    Ok(pretty(&details.map_or_else(
-        |_| json!({"id": id, "shared": true}),
-        |details| details_of(&details),
-    )))
+    let facts = match actions::details(state, caller, &id).await {
+        Ok(details) => details_of(&details),
+        Err(error) if error.kind() == ErrorKind::PermissionError => {
+            json!({"id": id, "done": true, "note": "Your user can no longer open it."})
+        }
+        Err(_) => json!({"id": id, "done": true, "note": "Who can open it now could not be read."}),
+    };
+    Ok(pretty(&facts))
 }

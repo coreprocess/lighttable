@@ -75,6 +75,61 @@ async fn an_address_in_a_message_works_like_an_attachment() {
 }
 
 #[tokio::test]
+async fn guests_get_nothing_through_a_service() {
+    let server = Server::new().await;
+    let ada = person("ada");
+    let id = server.artifact(&ada, "Report").await;
+    // Gus is a member of the group, as guests are of teams
+    for to in [
+        json!({"kind": "group", "id": "sales"}),
+        json!({"kind": "organisation"}),
+    ] {
+        server.share(&ada, &id, to, "read").await.expect(204);
+    }
+    let given = pass(&server, &for_person("gus"), "ops", &id, "read").await;
+    assert_eq!(given["outcome"], "no_access");
+    let audience = json!({"artifacts": [id], "people": ["cleo", "gus"]});
+    let reached = server.post(&for_person("ada"), "/v1/reach", audience).await;
+    let reached = reached.expect(200);
+    assert_eq!(reached["data"][0]["people_without_access"], json!(["gus"]));
+
+    let new = json!({"title": "Mine"});
+    let new = server.post(&for_person("gus"), "/v1/artifacts", new).await;
+    assert_eq!(new.refused(400).0, "invalid_request_error");
+
+    // nor can they look after what a crew of theirs shares
+    let started_by = json!({"id": "gus", "name": "Gus"});
+    let theirs = json!({"crew": {"id": "one", "name": "One", "started_by": started_by}});
+    let theirs = crate::common::acting(theirs);
+    let id = server.artifact(&theirs, "Notes").await;
+    let refused = server.share(&theirs, &id, to("ben"), "read").await;
+    assert_eq!(refused.refused(400).0, "invalid_request_error");
+    server
+        .share(&theirs, &id, to("ben"), "edit")
+        .await
+        .expect(204);
+}
+
+#[tokio::test]
+async fn what_somebody_gave_ends_with_their_account() {
+    let server = Server::new().await;
+    let (ada, ops) = (person("ada"), crew("ops"));
+    let id = server.artifact(&ada, "Report").await;
+    server.share(&ada, &id, to("ben"), "edit").await.expect(204);
+    pass(&server, &for_person("ben"), "ops", &id, "read").await;
+    let path = format!("/v1/artifacts/{id}");
+    server.get(&ops, &path).await.expect(200);
+    let gone = server.state.db.set_checked("ben", None).await;
+    gone.expect("noted");
+    server.get(&ops, &path).await.refused(403);
+    // so Ada is the last one who can look after it
+    let hers = format!("{path}/grants?kind=person&id=ada");
+    server.send(&ada, "DELETE", &hers, None).await.refused(409);
+    let ask = server.get(&ada, &format!("{path}/contacts")).await;
+    assert_eq!(ask.expect(200)["data"][0]["name"], "Ada");
+}
+
+#[tokio::test]
 async fn what_a_crew_shares_outlives_it() {
     let server = Server::new().await;
     let ops = crew("ops");
@@ -162,4 +217,19 @@ async fn a_post_reaches_whom_it_should() {
         .expect(204);
     let reached = server.post(&ops, "/v1/reach", audience).await.expect(200);
     assert_eq!(reached["data"][0]["groups_without_access"], json!([]));
+}
+
+#[tokio::test]
+async fn readers_do_not_learn_who_else_can_read() {
+    let server = Server::new().await;
+    let ada = person("ada");
+    let id = server.artifact(&ada, "Report").await;
+    server.share(&ada, &id, to("ben"), "read").await.expect(204);
+    let audience = json!({"artifacts": [id], "people": ["cleo"]});
+    for (who, outcome) in [("ben", "no_access"), ("ada", "given")] {
+        let who_asks = person(who);
+        let reached = server.post(&who_asks, "/v1/reach", audience.clone());
+        let reached = reached.await.expect(200);
+        assert_eq!(reached["data"][0]["outcome"], outcome, "{who}");
+    }
 }

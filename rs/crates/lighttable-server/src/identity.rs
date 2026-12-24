@@ -76,6 +76,8 @@ struct Claims {
     oid: String,
     tid: String,
     #[serde(default)]
+    sub: Option<String>,
+    #[serde(default)]
     name: Option<String>,
     #[serde(default)]
     roles: Vec<String>,
@@ -209,10 +211,12 @@ impl Claims {
         self.roles.iter().any(|name| name == role)
     }
 
-    /// Whom an access token speaks for. One without `scp` belongs to a program itself, or is no access token.
+    /// Whom an access token speaks for. One without `scp` belongs to a program itself, or is no access token: only for
+    /// programs `sub` is the object ID.
     fn into_identity(self) -> ApiResult<Identity> {
         if self.scp.is_none() {
-            return if self.has(SERVICE_ROLE) {
+            let is_program = self.sub.as_ref() == Some(&self.oid);
+            return if is_program && self.has(SERVICE_ROLE) {
                 Ok(Identity::Service)
             } else {
                 Err(unauthenticated("The token speaks for no person."))
@@ -395,6 +399,11 @@ mod tests {
             tid: "tenant".to_owned(),
             name: Some("Ada".to_owned()),
             roles: roles.iter().map(|&role| role.to_owned()).collect(),
+            sub: Some(if scp.is_none() && acct.is_none() {
+                "ada".to_owned()
+            } else {
+                "ada-here".to_owned()
+            }),
             scp: scp.map(str::to_owned),
             acct,
             nonce: None,
@@ -421,6 +430,8 @@ mod tests {
         );
         let service = claims(None, None, &[SERVICE_ROLE]).into_identity();
         assert_eq!(service.expect("a service"), Identity::Service);
+        let person = claims(None, Some(0), &[SERVICE_ROLE]).into_identity();
+        assert!(person.is_err(), "the ID token of a person with that role");
         for (scp, acct) in [
             (Some("access"), Some(1)),
             (Some("access"), None),

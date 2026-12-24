@@ -20,10 +20,13 @@ export function othersWithAccess({ grants, passes }: Artifact, myId: string, tex
 }
 
 /** By whom, or through which team, something reached the person who looks. */
-export function sharedBy({ creator, grants }: Artifact, myId: string, texts: Texts): string {
+export function sharedBy({ creator, grants, right }: Artifact, myId: string, texts: Texts): string {
     if (grants.some((grant) => grant.kind === 'person' && grant.id === myId)) {
         return creator.name;
     }
-    const group = grants.find(({ kind }) => kind === 'group') ?? grants.find(({ kind }) => kind === 'organisation');
+    // editors see the groups of others, too; theirs gives them the right they have
+    const group =
+        grants.find((grant) => grant.kind === 'group' && grant.right === right) ??
+        grants.find(({ kind }) => kind === 'organisation');
     return group === undefined ? creator.name : recipientName(group, texts);
 }

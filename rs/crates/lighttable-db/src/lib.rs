@@ -77,6 +77,14 @@ impl Db {
     async fn begin(&self) -> Result<sqlx::PgTransaction<'static>> {
         self.pool.begin().await.map_err(Error::internal)
     }
+
+    /// For what is put together from several queries: all of them see the same state.
+    async fn snapshot(&self) -> Result<sqlx::PgTransaction<'static>> {
+        self.pool
+            .begin_with("begin isolation level repeatable read read only")
+            .await
+            .map_err(Error::internal)
+    }
 }
 
 async fn commit(tx: sqlx::PgTransaction<'_>) -> Result<()> {

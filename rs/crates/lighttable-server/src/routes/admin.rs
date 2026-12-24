@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use axum::{Json, extract::State, http::StatusCode};
 use lighttable_core::{Timestamp, access::Person, text};
-use lighttable_db::admin;
+use lighttable_db::{admin, artifacts::Cursor};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use super::{DONE, List, artifacts::page};
+use super::{DONE, Page, artifacts::page};
 use crate::{
     AppState, actions,
     error::{ApiError, ApiResult, Body, Failures, Ids, Params},
@@ -26,7 +26,7 @@ pub struct OverviewQuery {
     /// Only what people can open and nobody with an account looks after.
     #[serde(default)]
     pub without_person: bool,
-    /// The last artifact of the page before.
+    /// `next` of the page before.
     pub after: Option<String>,
     /// 50 when absent, at most 200.
     pub limit: Option<u32>,
@@ -40,11 +40,11 @@ pub struct Overview {
     /// People who may edit it and still have an account.
     pub editors: Vec<Person>,
     pub is_open_to_people: bool,
-    /// How many others can open it: people, groups, the organisation and crews.
+    /// How many can open it beside these editors: people with an account, groups, the organisation and crews.
     pub others: u32,
     pub changed_at: Timestamp,
     pub expires_at: Timestamp,
-    /// Of all versions together.
+    /// What it takes in the store, all versions together.
     pub bytes: u64,
 }
 
@@ -66,15 +66,24 @@ impl From<admin::Overview> for Overview {
 
 /// All artifacts, the ones changed last first.
 #[utoipa::path(get, path = "/v1/admin/artifacts", params(OverviewQuery),
-    responses((status = 200, body = List<Overview>), Failures))]
+    responses((status = 200, body = Page<Overview>), Failures))]
 pub async fn overview(
     State(state): State<Arc<AppState>>,
     Params(query): Params<OverviewQuery>,
-) -> ApiResult<Json<List<Overview>>> {
-    let page = page(&query.q, query.after.as_deref(), query.limit);
+) -> ApiResult<Json<Page<Overview>>> {
+    let page = page(&query.q, query.after.as_deref(), query.limit)?;
+    let limit = page.limit as usize;
     let rows = state.db.overview(page, query.without_person).await?;
-    let data = rows.into_iter().map(Into::into).collect();
-    Ok(Json(List { data }))
+    let last = rows.last().filter(|_| rows.len() == limit);
+    let next = last.map(|row| Cursor {
+        changed_at: row.changed_at,
+        id: row.id.clone(),
+    });
+    Ok(Json(Page {
+        next: next.map(|place| place.to_string()),
+        data: rows.into_iter().map(Into::into).collect(),
+        is_incomplete: false,
+    }))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -96,6 +105,7 @@ fn reason(text: &str) -> ApiResult<String> {
 }
 
 /// Gives an artifact to a person, who may edit it from then on. Editors without an account lose their right.
+/// Admins give it to themselves only when nobody with an account may edit it.
 #[utoipa::path(put, path = "/v1/admin/artifacts/{id}/editor", params(("id" = String, Path)),
     request_body = Transfer, responses((status = 204), Failures))]
 pub async fn transfer(
@@ -106,8 +116,8 @@ pub async fn transfer(
 ) -> ApiResult<StatusCode> {
     let reason = reason(&transfer.reason)?;
     let person = actions::member(&state, &transfer.person_id).await?;
-    state.db.transfer(&id, &person).await?;
     let admin = caller.actor.holder.id();
+    state.db.transfer(admin, &id, &person).await?;
     tracing::info!(target: "audit", action = "transfer", artifact = id, id = admin, to = person.id, reason);
     Ok(DONE)
 }

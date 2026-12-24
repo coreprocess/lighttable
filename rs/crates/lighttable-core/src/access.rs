@@ -207,37 +207,46 @@ impl Members {
 pub struct Facts {
     pub grants: Vec<Grant>,
     pub passes: Vec<Pass>,
+    /// The people among them who have no account any more.
+    pub gone: HashSet<String>,
 }
 
 impl Facts {
     /// The strongest right of somebody. People the directory was not asked about have what they were given by name.
     pub fn right_of(&self, holder: &Holder, members: &Members) -> Option<Right> {
-        self.right(holder, members, &mut HashSet::new())
+        [Right::Edit, Right::Read]
+            .into_iter()
+            .find(|right| self.has(holder, *right, members))
     }
 
-    /// `asked` ends circles: crews can pass an artifact to each other and back.
-    fn right<'a>(
-        &'a self,
-        holder: &'a Holder,
-        members: &Members,
-        asked: &mut HashSet<&'a Holder>,
-    ) -> Option<Right> {
-        if !asked.insert(holder) {
-            return None;
-        }
-        let granted = self.grants_for(holder, members);
-        let mut best = granted.map(|grant| grant.right).max();
-        for pass in &self.passes {
-            let is_theirs = matches!(holder, Holder::Crew(id) if *id == pass.crew_id);
-            if !is_theirs || best >= Some(pass.right) {
+    /// Whether somebody has at least this right: by a grant, or by passes that lead back to one. A pass gives no more
+    /// than its giver has, and nothing once its giver is gone. Crews can pass an artifact to each other and back, so
+    /// everyone is looked at once.
+    fn has(&self, holder: &Holder, right: Right, members: &Members) -> bool {
+        let mut seen = HashSet::new();
+        let mut open = vec![holder];
+        while let Some(holder) = open.pop() {
+            if !seen.insert(holder) {
                 continue;
             }
-            // a pass never gives more than its giver has
-            let giver = self.right(&pass.from, members, asked);
-            best = best.max(giver.map(|right| right.min(pass.right)));
+            if self
+                .grants_for(holder, members)
+                .any(|grant| grant.right >= right)
+            {
+                return true;
+            }
+            let passes = self.passes_to(holder).filter(|pass| pass.right >= right);
+            open.extend(passes.map(|pass| &pass.from));
         }
-        asked.remove(holder);
-        best
+        false
+    }
+
+    /// The passes of a crew that can still work.
+    fn passes_to<'a>(&'a self, holder: &'a Holder) -> impl Iterator<Item = &'a Pass> {
+        self.passes.iter().filter(move |pass| {
+            let is_gone = matches!(&pass.from, Holder::Person(id) if self.gone.contains(id));
+            !is_gone && matches!(holder, Holder::Crew(id) if *id == pass.crew_id)
+        })
     }
 
     /// The grants that reach somebody.
@@ -264,8 +273,7 @@ impl Facts {
                 }
                 Holder::Crew(id) => {
                     if crews.insert(id) {
-                        let theirs = self.passes.iter().filter(|pass| pass.crew_id == *id);
-                        open.extend(theirs.map(|pass| &pass.from));
+                        open.extend(self.passes_to(holder).map(|pass| &pass.from));
                     }
                 }
             }
@@ -292,11 +300,16 @@ impl Facts {
         self.grants.iter().any(|grant| grant.to.is_people())
     }
 
-    /// Whether a person, by name, may edit it. A group does not count: it can be empty.
+    /// The people who may edit it by name and have an account. A group does not count: it can be empty.
+    pub fn editors(&self) -> impl Iterator<Item = &Grant> {
+        self.grants.iter().filter(|grant| {
+            let is_there = matches!(&grant.to, Recipient::Person(id) if !self.gone.contains(id));
+            is_there && grant.right == Right::Edit
+        })
+    }
+
     pub fn has_editor(&self) -> bool {
-        self.grants
-            .iter()
-            .any(|grant| grant.right == Right::Edit && matches!(grant.to, Recipient::Person(_)))
+        self.editors().next().is_some()
     }
 }
 
@@ -347,6 +360,7 @@ mod tests {
                 grant(person("bob"), Right::Read),
             ],
             passes: vec![],
+            ..Facts::default()
         };
         let right = |holder| facts.right_of(&holder, &members());
         assert_eq!(right(person("ada")), Some(Right::Edit));
@@ -364,6 +378,7 @@ mod tests {
                 pass("one", person("bob"), Right::Edit),
                 pass("two", crew("one"), Right::Read),
             ],
+            ..Facts::default()
         };
         let members = members();
         assert_eq!(facts.right_of(&crew("one"), &members), Some(Right::Read));
@@ -371,6 +386,10 @@ mod tests {
         facts.grants[0].right = Right::Edit;
         assert_eq!(facts.right_of(&crew("one"), &members), Some(Right::Edit));
         assert_eq!(facts.right_of(&crew("two"), &members), Some(Right::Read));
+        facts.gone.insert("bob".to_owned());
+        assert_eq!(facts.right_of(&crew("one"), &members), None);
+        assert_eq!(facts.right_of(&crew("two"), &members), None);
+        facts.gone.clear();
         facts.grants.clear();
         assert_eq!(facts.right_of(&crew("one"), &members), None);
         assert_eq!(facts.right_of(&crew("two"), &members), None);
@@ -385,6 +404,7 @@ mod tests {
                 pass("two", crew("one"), Right::Edit),
                 pass("one", crew("one"), Right::Edit),
             ],
+            ..Facts::default()
         };
         assert_eq!(circle.right_of(&crew("one"), &members()), None);
         // a way around the circle is still found
@@ -399,15 +419,33 @@ mod tests {
     }
 
     #[test]
+    fn many_crews_that_passed_it_to_each_other_are_no_work() {
+        let names: Vec<String> = (0..60).map(|index| format!("crew {index}")).collect();
+        let pairs = names
+            .iter()
+            .flat_map(|to| names.iter().map(move |from| (to, from)));
+        let facts = Facts {
+            passes: pairs
+                .map(|(to, from)| pass(to, crew(from), Right::Edit))
+                .collect(),
+            ..Facts::default()
+        };
+        assert_eq!(facts.right_of(&crew("crew 0"), &members()), None);
+    }
+
+    #[test]
     fn a_group_is_no_editor() {
         let group = grant(Recipient::Group("sales".to_owned()), Right::Edit);
         let mut facts = Facts {
             grants: vec![group, grant(crew("one"), Right::Edit)],
             passes: vec![],
+            ..Facts::default()
         };
         assert!(facts.is_open_to_people() && !facts.has_editor());
         facts.grants.push(grant(person("ada"), Right::Edit));
         assert!(facts.has_editor());
+        facts.gone.insert("ada".to_owned());
+        assert!(!facts.has_editor(), "nobody can look after it any more");
         facts.grants.retain(|grant| !grant.to.is_people());
         assert!(!facts.is_open_to_people());
     }

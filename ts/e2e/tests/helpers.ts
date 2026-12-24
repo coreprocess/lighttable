@@ -34,7 +34,9 @@ type Files = Record<string, string | Buffer>;
 
 /** Replaces the files of an artifact. */
 export async function fill(page: Page, name: Name, id: string, files: Files) {
-    const { url } = await send(page, name, 'POST', `/artifacts/${id}/links`, { direction: 'upload' });
+    const { current } = await send(page, name, 'GET', `/artifacts/${id}`);
+    const wanted = { direction: 'upload', based_on: current?.number };
+    const { url } = await send(page, name, 'POST', `/artifacts/${id}/links`, wanted);
     const link = new URL(url).pathname;
     for (const [path, data] of Object.entries(files)) {
         const headers = { 'Content-Type': 'application/octet-stream' };

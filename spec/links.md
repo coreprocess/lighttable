@@ -45,12 +45,17 @@ An upload link fills one new version. Nobody sees it before it is complete.
 
 The body of `PUT` is the file as it is, so `curl -fsS -T report.pdf <link>/files/` works: curl appends the name.
 
-`complete` takes JSON with `files` and `bytes`, how many files the program uploaded and their size together. Both may be
-left out. If they do not match what is there, the answer is `409` and nothing changes. A second `complete` gets the same
-answer as the first. After it, `PUT` and `DELETE` are answered with `409`.
+`complete` takes JSON with `files` and `bytes`: how many files the new version holds and their size together. A link can
+begin with the files of the version before; they count, too, and the manifest lists them. Both may be left out. If they do
+not match what is there, the answer is `409` and nothing changes. A second `complete` gets the same answer as the first.
+After it, `PUT` and `DELETE` are answered with `409`.
 
-The manifest names path, size and `sha256` of every uploaded file, and stays readable after `complete` until the link
-ends. A program that was interrupted compares it with its own files and sends only what is missing.
+Whoever hands out a link to replace files says which version they worked from. If another one is current when the upload
+is completed, the answer is `409` and names it.
+
+The manifest names path, size and `sha256` of every file of the new version, but no `version`. It stays readable after
+`complete` until the link ends. A program that was interrupted compares it with its own files and sends only what is
+missing.
 
 ## Errors
 
@@ -65,8 +70,10 @@ Every answer that is not a success is JSON:
 | `400` | the request is wrong; the message says how | no |
 | `403` | whoever handed out the link has lost the right | no |
 | `404` | the link is unknown or has expired, or the file does not exist | no |
-| `409` | the version is complete already, or does not hold what `complete` says | no |
+| `405` | the address does not take this method | no |
+| `409` | the version is complete already, does not hold what `complete` says, or is based on one that was replaced | no |
 | `413` | a limit is exceeded | no |
-| `429`, `5xx` | not available now | yes, after a pause |
+| `416` | the file has no such range | no |
+| `429`, `5xx` | not available now, or the upload was interrupted | yes, after a pause; `Retry-After` can say how long |
 
 The message is written for the agent that handed out the link; pass it on.

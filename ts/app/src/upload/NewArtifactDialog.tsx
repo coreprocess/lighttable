@@ -25,8 +25,7 @@ export function NewArtifactDialog({ onDone, onClose }: Props) {
     const [ownTitle, setOwnTitle] = useState<string>();
     const [hours, setHours] = useState('');
     const { sent, run } = useSending();
-    // a second try fills the artifact that the first one created
-    const [key] = useState(() => crypto.randomUUID());
+    const [attempt] = useState(() => crypto.randomUUID());
 
     const title = ownTitle ?? (selection === undefined ? '' : titleOf(selection));
     const submit = () => {
@@ -37,6 +36,8 @@ export function NewArtifactDialog({ onDone, onClose }: Props) {
             throw new Hint(texts.upload.titleFirst);
         }
         return run(async (signal, onProgress) => {
+            // a second try fills the artifact that the first one created, unless something about it was changed
+            const key = [attempt, hours, title].join(' ');
             const body = { title, keep_hours: hours === '' ? undefined : Number(hours), key };
             const { id } = await answer(api.POST('/v1/artifacts', { body, signal }));
             await upload({ id, selection, signal, onProgress });

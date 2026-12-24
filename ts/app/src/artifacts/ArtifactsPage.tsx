@@ -1,4 +1,4 @@
-import { Button, makeStyles, tokens } from '@fluentui/react-components';
+import { Button, MessageBar, MessageBarBody, makeStyles, tokens } from '@fluentui/react-components';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import type { Artifact } from '@this/lighttable-api/types.ts';
 import { useState } from 'react';
@@ -59,14 +59,18 @@ function useColumns(view: 'mine' | 'shared'): Column<Artifact>[] {
     const { lists } = texts;
     const title = { label: lists.title, cell: (artifact: Artifact) => <TitleCell artifact={artifact} /> };
     const access = (artifact: Artifact) => {
+        // who may only read is not told who else can
+        if (artifact.right === 'read') {
+            return lists.youAndOthers;
+        }
         const { people, crews } = othersWithAccess(artifact, me.id, texts);
         const names = people.length === 0 ? lists.onlyYou : people.join(', ');
         return <TwoLines first={names} second={crews === 0 ? lists.noCrew : lists.crews(crews)} />;
     };
     const changed = ({ current, changed_at, creator }: Artifact) => {
         const by = current?.by ?? creator;
-        const who = by.id === me.id ? capitalised(texts.common.you) : by.name;
-        return <TwoLines first={capitalised(formats.moment(current?.created_at ?? changed_at))} second={who} />;
+        const who = lists.filesBy(by.id === me.id ? texts.common.byYou : by.name);
+        return <TwoLines first={capitalised(formats.moment(changed_at))} second={who} />;
     };
     const end = (artifact: Artifact) => <EndCell time={artifact.expires_at} />;
     if (view === 'mine') {
@@ -98,13 +102,23 @@ export function ArtifactsPage({ view }: { view: 'mine' | 'shared' }) {
     return (
         <Page title={title} actions={<SearchField label={lists.search} onSearch={setText} />}>
             <Loaded query={query}>
-                {({ pages }) =>
-                    pages.flat().length === 0 ? (
-                        <EmptyNote>{text === '' ? nothing : lists.noneFound}</EmptyNote>
-                    ) : (
-                        <DataTable label={title} columns={columns} items={pages.flat()} />
-                    )
-                }
+                {({ pages }) => {
+                    const items = pages.flatMap(({ data }) => data);
+                    return (
+                        <>
+                            {pages.some(({ is_incomplete }) => is_incomplete) && (
+                                <MessageBar intent="warning" layout="multiline">
+                                    <MessageBarBody>{lists.incomplete}</MessageBarBody>
+                                </MessageBar>
+                            )}
+                            {items.length === 0 ? (
+                                <EmptyNote>{text === '' ? nothing : lists.noneFound}</EmptyNote>
+                            ) : (
+                                <DataTable label={title} columns={columns} items={items} />
+                            )}
+                        </>
+                    );
+                }}
             </Loaded>
             {query.hasNextPage && (
                 <Button

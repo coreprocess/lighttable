@@ -23,7 +23,7 @@ impl Db {
         terms(&self.pool).await
     }
 
-    /// Counts for what is created, shared, replaced or extended from now on; ends that are set stay.
+    /// Counts for what is created, shared, replaced or extended from now on; ends that are set stay, also those of old versions.
     pub async fn set_terms(&self, terms: &Terms) -> Result<()> {
         terms.check()?;
         let number = |value: u32| i32::try_from(value).map_err(Error::internal);

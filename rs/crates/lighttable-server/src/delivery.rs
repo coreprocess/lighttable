@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use axum::{
+    Json,
     body::Body,
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
@@ -10,7 +11,10 @@ use axum::{
 use lighttable_core::artifact::File;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
-use crate::AppState;
+use crate::{
+    AppState,
+    error::{ErrorBody, ErrorKind},
+};
 
 /// What may stand unencoded in a file name of `Content-Disposition` (RFC 8187).
 const FILE_NAME: &AsciiSet = &NON_ALPHANUMERIC
@@ -27,6 +31,8 @@ pub struct Delivery<'a> {
     pub blob_id: &'a str,
     /// Whether a browser saves it instead of showing it.
     pub is_download: bool,
+    /// Whether it is shown as text, whatever kind of text it is.
+    pub is_plain: bool,
 }
 
 fn header_value(text: &str) -> HeaderValue {
@@ -92,6 +98,7 @@ pub fn deliver(state: &AppState, delivery: Delivery<'_>, headers: &HeaderMap) ->
         file,
         blob_id,
         is_download,
+        is_plain,
     } = delivery;
     let tag = header_value(&format!("\"{}\"", file.sha256));
     let is_known = headers
@@ -112,8 +119,13 @@ pub fn deliver(state: &AppState, delivery: Delivery<'_>, headers: &HeaderMap) ->
     if is_known {
         return with(StatusCode::NOT_MODIFIED, common, Body::empty());
     }
+    let media_type = if is_plain {
+        "text/plain"
+    } else {
+        file.media_type.as_str()
+    };
     common.extend([
-        (header::CONTENT_TYPE, content_type(&file.media_type)),
+        (header::CONTENT_TYPE, content_type(media_type)),
         (header::ACCEPT_RANGES, HeaderValue::from_static("bytes")),
     ]);
     if is_download {
@@ -128,8 +140,14 @@ pub fn deliver(state: &AppState, delivery: Delivery<'_>, headers: &HeaderMap) ->
         }
         Err(()) => {
             let content_range = header_value(&format!("bytes */{}", file.size));
-            common.push((header::CONTENT_RANGE, content_range));
-            return with(StatusCode::RANGE_NOT_SATISFIABLE, common, Body::empty());
+            let message = format!(
+                "The file has {} bytes, none of them in this range.",
+                file.size
+            );
+            let refusal = ErrorBody::new(ErrorKind::InvalidRequestError, message);
+            let status = StatusCode::RANGE_NOT_SATISFIABLE;
+            let headers = [(header::CONTENT_RANGE, content_range)];
+            return (status, headers, Json(refusal)).into_response();
         }
     };
     common.push((header::CONTENT_LENGTH, (part.end - part.start).into()));

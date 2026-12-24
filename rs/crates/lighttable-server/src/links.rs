@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::{
     Json, Router,
     body::{Body, Bytes},
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{DefaultBodyLimit, Path, State, rejection::BytesRejection},
     http::{HeaderMap, StatusCode, header},
     response::Response,
     routing::{get, post, put},
@@ -24,7 +24,7 @@ use crate::{
     access::Opened,
     actions::{issuer, note},
     delivery::{Delivery, deliver},
-    error::{ApiError, ApiResult, ErrorKind, Ids},
+    error::{ApiError, ApiResult, ErrorBody, ErrorKind, Ids},
 };
 
 const MAX_COMPLETE_BYTES: usize = 16 * 1024;
@@ -42,6 +42,13 @@ pub fn router() -> Router<Arc<AppState>> {
             "/l/{token}/complete",
             post(complete).layer(DefaultBodyLimit::max(MAX_COMPLETE_BYTES)),
         )
+        .method_not_allowed_fallback(wrong_method)
+}
+
+async fn wrong_method() -> (StatusCode, Json<ErrorBody>) {
+    let message = "The link does not take this method here.";
+    let body = ErrorBody::new(ErrorKind::InvalidRequestError, message);
+    (StatusCode::METHOD_NOT_ALLOWED, Json(body))
 }
 
 /// A link in use, and what its issuer may do.
@@ -105,7 +112,7 @@ async fn manifest(
     }
     Ok(Json(Manifest {
         title: opened.artifact.title,
-        version: link.number,
+        version: link.number.filter(|_| is_read),
         start_path,
         expires_at: link.expires_at,
         files,
@@ -122,10 +129,12 @@ async fn download(
     let used = used(&state, &token, Some(Direction::Read)).await?;
     let found = state.db.stored_file(&used.link.version_id, &path).await?;
     let (file, blob_id) = found.ok_or_else(|| Error::not_found("The file"))?;
+    note("download", &used.link.artifact_id, &used.link.issuer);
     let delivery = Delivery {
         file: &file,
         blob_id: &blob_id,
         is_download: true,
+        is_plain: false,
     };
     Ok(deliver(&state, delivery, &headers))
 }
@@ -157,12 +166,18 @@ async fn upload(
     }
     let asking = opened.asking(&link.issuer);
     let size = announced.unwrap_or_default();
+    // pieces of a file wait in memory, so not every upload can go on at once
+    let uploads = &state.uploads;
+    let turn = tokio::time::timeout(uploads.patience, uploads.turns.acquire()).await;
+    let busy = || {
+        let message = "Too many files are on their way at the moment. Send the file again soon.";
+        ApiError::new(ErrorKind::UnavailableError, message)
+    };
+    let turn = turn.map_err(|_| busy())?.map_err(Error::internal)?;
     let blob_id = state
         .db
         .begin_file(asking, &link, &path, size, limits)
         .await?;
-    // pieces of a file wait in memory, so not every upload can go on at once
-    let turn = state.uploads.acquire().await.map_err(Error::internal)?;
     let body = body.into_data_stream();
     let written = state.store.put(&blob_id, body, limits.file_bytes);
     let written = tokio::time::timeout(UPLOAD_TIMEOUT, written).await;
@@ -174,7 +189,10 @@ async fn upload(
             return Err(match failed {
                 Ok(Err(PutError::TooLarge)) => too_large(),
                 Ok(Err(PutError::Store(error))) => error.into(),
-                _ => ApiError::invalid("The upload was interrupted. Send the file again."),
+                _ => ApiError::new(
+                    ErrorKind::UnavailableError,
+                    "The upload was interrupted. Send the file again.",
+                ),
             });
         }
     };
@@ -184,7 +202,13 @@ async fn upload(
         sha256: written.sha256,
     };
     // the right may have ended while the file was on its way
-    let Used { link, opened } = used(&state, &token, Some(Direction::Upload)).await?;
+    let Used { link, opened } = match used(&state, &token, Some(Direction::Upload)).await {
+        Ok(used) => used,
+        Err(error) => {
+            state.db.abandon_file(&stored.blob_id).await?;
+            return Err(error);
+        }
+    };
     let asking = opened.asking(&link.issuer);
     let file = state
         .db
@@ -203,7 +227,7 @@ async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// What the program says it uploaded.
+/// What the new version holds, as the program knows it.
 #[derive(Debug, Default, Deserialize)]
 struct Announced {
     files: Option<u32>,
@@ -223,20 +247,22 @@ struct Completed {
 async fn complete(
     State(state): State<Arc<AppState>>,
     Ids(token): Ids<String>,
-    body: Bytes,
+    body: Result<Bytes, BytesRejection>,
 ) -> ApiResult<Json<Completed>> {
+    let wrong = || ApiError::invalid("The body is JSON with 'files' and 'bytes', or empty.");
+    let body = body.map_err(|_| wrong())?;
     let announced: Announced = if body.is_empty() {
         Announced::default()
     } else {
-        serde_json::from_slice(&body).map_err(|_| {
-            ApiError::invalid("The body is JSON with 'files' and 'bytes', or empty.")
-        })?
+        serde_json::from_slice(&body).map_err(|_| wrong())?
     };
     let Used { link, opened } = used(&state, &token, Some(Direction::Upload)).await?;
     let asking = opened.asking(&link.issuer);
     let Announced { files, bytes } = announced;
     let done = state.db.complete(asking, &link, files, bytes).await?;
-    note("replace", &link.artifact_id, &link.issuer);
+    if done.is_new {
+        note("replace", &link.artifact_id, &link.issuer);
+    }
     Ok(Json(Completed {
         address: state.config.artifact_address(&link.artifact_id),
         id: link.artifact_id,

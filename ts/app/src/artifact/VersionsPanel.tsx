@@ -42,7 +42,12 @@ export function VersionsPanel({ artifact, shown, onShow, onClose }: Props) {
     const [deleting, setDeleting] = useState<number>();
     const restore = useMutation({
         mutationFn: (number: number) =>
-            answer(api.POST('/v1/artifacts/{id}/versions/{number}/restore', { params: { path: { id, number } } })),
+            answer(
+                api.POST('/v1/artifacts/{id}/versions/{number}/restore', {
+                    params: { path: { id, number } },
+                    body: { based_on: artifact.current?.number ?? 0 },
+                })
+            ),
         onSuccess: () => {
             onShow(undefined);
             notify(versions.restored);

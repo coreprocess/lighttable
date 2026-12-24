@@ -11,6 +11,7 @@ export type Contact = Schemas['Contact'];
 export type ErrorKind = Schemas['ErrorKind'];
 export type Found = Schemas['Found'];
 export type Grant = Schemas['Grant'];
+export type Pass = Schemas['Pass'];
 export type Limits = Schemas['Limits'];
 export type Me = Schemas['Me'];
 export type OpenPerson = Schemas['OpenPerson'];

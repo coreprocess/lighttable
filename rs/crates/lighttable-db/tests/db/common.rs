@@ -91,7 +91,12 @@ impl Bench {
 
     pub async fn upload_link(&self, actor: &Actor, id: &str, keep_files: bool) -> Link {
         let asking = self.asking(actor);
-        let link = self.db().upload_link(asking, id, None, keep_files).await;
+        let current = self.read(id).await.current;
+        let based_on = current.map(|version| version.number);
+        let link = self
+            .db()
+            .upload_link(asking, id, based_on, keep_files)
+            .await;
         self.used(&link.expect("a link").token).await
     }
 
@@ -107,7 +112,8 @@ impl Bench {
         let stored = Stored {
             blob_id: blob_id.await?,
             size,
-            sha256: "00".to_owned(),
+            // files are the same when their names and sizes are
+            sha256: path.to_owned(),
         };
         let finished = self.db().finish_file(asking, link, path, &stored, &LIMITS);
         finished.await.map(|_| ())

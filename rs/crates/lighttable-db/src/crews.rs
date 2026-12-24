@@ -51,8 +51,8 @@ impl Db {
         commit(tx).await
     }
 
-    /// A crew was deleted: what only it could open goes with it, the rest stays with the others.
-    pub async fn forget_crew(&self, crew_id: &str) -> Result<()> {
+    /// A crew was deleted: what only it could open goes with it, the rest stays with the others. Returns what went.
+    pub async fn forget_crew(&self, crew_id: &str) -> Result<Vec<String>> {
         let ids: Vec<String> = sqlx::query_scalar(
             "select artifact_id from grants where kind = 'crew' and recipient_id = $1
              union select artifact_id from passes where crew_id = $1 or (from_kind = 'crew' and from_id = $1)
@@ -62,6 +62,7 @@ impl Db {
         .fetch_all(&self.pool)
         .await
         .map_err(Error::internal)?;
+        let mut deleted = Vec::new();
         for id in ids {
             let mut tx = self.begin().await?;
             let artifact = match locked(&mut tx, &id).await {
@@ -73,6 +74,7 @@ impl Db {
             if artifact.facts.grants.iter().all(|grant| grant.to == own) {
                 bury(&mut tx, &id, false).await?;
                 commit(tx).await?;
+                deleted.push(id);
                 continue;
             }
             for query in [
@@ -94,6 +96,6 @@ impl Db {
             .execute(&self.pool)
             .await
             .map_err(Error::internal)?;
-        Ok(())
+        Ok(deleted)
     }
 }

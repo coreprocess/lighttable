@@ -1,5 +1,9 @@
 //! What people do with artifacts and with each other.
 
+use std::{collections::HashSet, sync::Arc};
+
+use async_trait::async_trait;
+use lighttable_core::directory::{Directory, DirectoryError, DirectoryGroup, DirectoryPerson};
 use serde_json::{Value, json};
 
 use crate::common::{Server, crew, each, person, to};
@@ -92,13 +96,107 @@ async fn lists_show_what_somebody_can_open() {
         let ids = each(&list["data"], "id");
         assert_eq!(ids.iter().collect::<Vec<_>>(), expected, "{view}");
     }
-    let next = format!("/v1/artifacts?after={everyone}");
+    let first = server.get(&ben, "/v1/artifacts?limit=1").await.expect(200);
+    let next = first["next"].as_str().expect("there is more");
+    // the last one of the first page goes, and the next page is still the next
+    let gone = format!("/v1/artifacts/{everyone}");
+    server.send(&ada, "DELETE", &gone, None).await.expect(204);
+    let next = format!("/v1/artifacts?after={next}");
     let next = server.get(&ben, &next).await.expect(200);
     assert_eq!(each(&next["data"], "id"), [given, own]);
+    assert_eq!(next.get("next"), None);
+    server
+        .get(&ben, "/v1/artifacts?after=art_x")
+        .await
+        .refused(400);
     server
         .get(&ben, "/v1/artifacts?view=foreign")
         .await
         .refused(400);
+}
+
+#[tokio::test]
+async fn an_owner_finds_what_their_group_may_open() {
+    let server = Server::new().await;
+    let (ada, cleo) = (person("ada"), person("cleo"));
+    let id = server.artifact(&ada, "Report").await;
+    let sales = json!({"kind": "group", "id": "sales"});
+    server.share(&ada, &id, sales, "edit").await.expect(204);
+    server
+        .share(&ada, &id, to("cleo"), "edit")
+        .await
+        .expect(204);
+    let hers = format!("/v1/artifacts/{id}/grants?kind=person&id=ada");
+    server.send(&cleo, "DELETE", &hers, None).await.expect(204);
+    let mine = server.get(&ada, "/v1/artifacts?view=mine").await;
+    assert_eq!(each(&mine.expect(200)["data"], "id"), [id]);
+}
+
+/// A directory that does not answer.
+struct Away;
+
+#[async_trait]
+impl Directory for Away {
+    async fn search_people(&self, _: &str) -> Result<Vec<DirectoryPerson>, DirectoryError> {
+        Err(DirectoryError("away".to_owned()))
+    }
+
+    async fn search_groups(&self, _: &str) -> Result<Vec<DirectoryGroup>, DirectoryError> {
+        Err(DirectoryError("away".to_owned()))
+    }
+
+    async fn person(&self, _: &str) -> Result<Option<DirectoryPerson>, DirectoryError> {
+        Err(DirectoryError("away".to_owned()))
+    }
+
+    async fn group(&self, _: &str) -> Result<Option<DirectoryGroup>, DirectoryError> {
+        Err(DirectoryError("away".to_owned()))
+    }
+
+    async fn groups_of(
+        &self,
+        _: &str,
+        _: &HashSet<String>,
+    ) -> Result<HashSet<String>, DirectoryError> {
+        Err(DirectoryError("away".to_owned()))
+    }
+}
+
+#[tokio::test]
+async fn without_the_directory_names_still_count() {
+    let server = Server::new().await;
+    let (ada, cleo) = (person("ada"), person("cleo"));
+    let sales = || json!({"kind": "group", "id": "sales"});
+    let named = server.artifact(&ada, "Named").await;
+    server
+        .share(&ada, &named, to("cleo"), "read")
+        .await
+        .expect(204);
+    server
+        .share(&ada, &named, sales(), "read")
+        .await
+        .expect(204);
+    let everyone = server.artifact(&ada, "Everyone").await;
+    let organisation = json!({"kind": "organisation"});
+    server
+        .share(&ada, &everyone, organisation, "read")
+        .await
+        .expect(204);
+    let grouped = server.artifact(&ada, "Grouped").await;
+    server
+        .share(&ada, &grouped, sales(), "read")
+        .await
+        .expect(204);
+
+    let away = server.another_knowing(Arc::new(Away));
+    let list = away.get(&cleo, "/v1/artifacts?view=shared").await;
+    let list = list.expect(200);
+    assert_eq!(each(&list["data"], "id"), [everyone, named.clone()]);
+    assert_eq!(list["is_incomplete"], true);
+    let one = format!("/v1/artifacts/{named}");
+    away.get(&cleo, &one).await.expect(200);
+    let grouped = format!("/v1/artifacts/{grouped}");
+    away.get(&cleo, &grouped).await.refused(503);
 }
 
 #[tokio::test]
@@ -109,7 +207,10 @@ async fn versions_come_back() {
     server.fill(&ada, &id, &[("note.txt", "Second")]).await;
     let path = format!("/v1/artifacts/{id}/versions");
     let restored = format!("{path}/1/restore");
-    let restored = server.send(&ada, "POST", &restored, None).await.expect(200);
+    let stale = json!({"based_on": 1});
+    server.post(&ada, &restored, stale).await.refused(409);
+    let restored = server.post(&ada, &restored, json!({"based_on": 2})).await;
+    let restored = restored.expect(200);
     assert_eq!(restored["version"], 3);
     let link = server.read_link(&ada, &id).await;
     let now = server.fetch(&format!("{link}/files/note.txt"), &[]).await;

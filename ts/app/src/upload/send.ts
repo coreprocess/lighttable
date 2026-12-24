@@ -82,13 +82,24 @@ export async function upload({ id, basedOn, selection, signal, onProgress }: Upl
     // the page may be served from another address, like that of the development server
     const link = new URL(url).pathname;
     await putAll(link, selection.files, signal, onProgress);
+    await complete(link, selection, signal);
+}
+
+async function complete(link: string, selection: Selection, signal: AbortSignal, isLast = false): Promise<void> {
     const counted = { files: selection.files.length, bytes: totalBytes(selection) };
     const headers = { 'Content-Type': 'application/json' };
     let response: Response;
     try {
         response = await fetch(`${link}/complete`, { method: 'POST', headers, body: JSON.stringify(counted), signal });
     } catch (error) {
-        throw error instanceof TypeError ? new UnreachableError(error) : error;
+        if (!(error instanceof TypeError)) {
+            throw error;
+        }
+        if (isLast) {
+            throw new UnreachableError(error);
+        }
+        // only the answer may have been lost; completing twice changes nothing
+        return complete(link, selection, signal, true);
     }
     if (!response.ok) {
         throw toApiError(response.status, await response.json().catch(() => undefined));

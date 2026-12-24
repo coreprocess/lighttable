@@ -1,14 +1,15 @@
-import { button, create, expect, send, signInAs, test } from './helpers.ts';
+import { button, create, expect, send, share, signInAs, test } from './helpers.ts';
 
 test('an admin finds, transfers and deletes what belongs to others', async ({ page }) => {
     await signInAs(page, 'dana');
     const { id, title } = await create(page, 'anna', { 'index.html': '<h1>Secret</h1>' });
+    await share(page, 'anna', id, { kind: 'person', id: 'ben', right: 'read' });
     await page.goto('/');
     await page.getByRole('link', { name: 'Administration' }).click();
     await expect(page.getByRole('heading', { name: 'All artifacts' })).toBeVisible();
     await page.getByRole('searchbox', { name: 'Search by title' }).fill(title);
     const row = page.getByRole('row').filter({ hasText: title });
-    await expect(row.getByRole('cell', { name: 'Anna Keller', exact: true })).toBeVisible();
+    await expect(row.getByRole('cell', { name: 'Anna Keller 1 more with access' })).toBeVisible();
     await expect(row.getByRole('link')).toHaveCount(0);
 
     await row.getByRole('button', { name: 'Transfer' }).click();

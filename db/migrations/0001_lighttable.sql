@@ -42,13 +42,14 @@ create table versions (
     author_id text not null,
     author_name text not null,
     created_at timestamptz not null default now(),
-    replaced_at timestamptz,
+    -- when an old version is deleted; null for the current one
+    ends_at timestamptz,
     files integer not null default 0,
     bytes bigint not null default 0,
     start_path text,
     unique (artifact_id, number)
 );
-create index on versions (replaced_at) where replaced_at is not null;
+create index on versions (ends_at) where ends_at is not null;
 create index on versions (created_at) where number is null;
 
 -- What lies in the store. A row is there before the object and stays until the object is gone; so it survives its
@@ -80,7 +81,7 @@ create table principals (
     mail text,
     -- when the directory was asked last
     checked_at timestamptz not null default now(),
-    -- since when the directory no longer has them, or their account is blocked
+    -- since when the directory no longer has them
     gone_since timestamptz,
     primary key (kind, id)
 );
@@ -113,6 +114,8 @@ create table links (
     artifact_id text not null references artifacts on delete cascade,
     version_id text not null references versions on delete cascade,
     direction text not null check (direction in ('read', 'upload')),
+    -- the right its issuer has to have when it is used: old versions are for editors
+    needed text not null check (needed in ('read', 'edit')),
     issuer_kind text not null check (issuer_kind in ('person', 'crew')),
     issuer_id text not null,
     issuer_name text not null,

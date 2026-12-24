@@ -5,7 +5,7 @@
 //! route cannot exist without its entry in `spec/openapi.json`. The groups in `routes` say who may call a route;
 //! `access` decides what somebody may do with an artifact.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -44,8 +44,21 @@ pub mod worker;
 use config::Config;
 use identity::{Authenticator, require_admin, require_caller, require_service};
 
-/// Uploads one pod takes at the same time; each keeps a few pieces of a file in memory.
-pub const UPLOADS_AT_ONCE: usize = 16;
+/// Uploads one pod takes at the same time: each keeps a few pieces of a file in memory.
+pub struct Uploads {
+    pub turns: Semaphore,
+    /// How long one waits for its turn before the program is asked to come back.
+    pub patience: Duration,
+}
+
+impl Default for Uploads {
+    fn default() -> Self {
+        Self {
+            turns: Semaphore::new(16),
+            patience: Duration::from_secs(20),
+        }
+    }
+}
 
 /// What every handler can reach.
 pub struct AppState {
@@ -54,7 +67,7 @@ pub struct AppState {
     pub store: Store,
     pub directory: Arc<dyn Directory>,
     pub authenticator: Authenticator,
-    pub uploads: Semaphore,
+    pub uploads: Uploads,
 }
 
 type ApiRouter = OpenApiRouter<Arc<AppState>>;

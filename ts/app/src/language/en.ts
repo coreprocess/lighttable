@@ -22,6 +22,7 @@ export const en = {
         saved: 'Saved',
         copy: 'Copy',
         copied: 'Copied',
+        notCopied: 'Not copied',
         remove: 'Remove',
         delete: 'Delete',
         tryAgain: 'Try again',
@@ -79,6 +80,10 @@ export const en = {
         noneShared: 'Nobody has shared anything with you yet.',
         noneFound: 'No title contains this text.',
         onlyYou: 'Only you',
+        youAndOthers: 'You and others',
+        filesBy: (name: string) => `Files by ${name}`,
+        incomplete:
+            'The directory of the organisation does not answer at the moment. What was shared with a team can be missing here.',
         everyone: 'Everyone in the organisation',
         noCrew: 'no crew',
         crews: (count: number) => (count === 1 ? '1 crew' : `${count} crews`),
@@ -108,6 +113,7 @@ export const en = {
         more: 'More',
         rename: 'Rename',
         fileList: 'Files',
+        allFiles: 'Show all files',
         notShown: 'Lighttable does not show this kind of file.',
         empty: 'Nothing has been uploaded here yet.',
         report: (title: string) => `Content of ${title}`,
@@ -185,8 +191,9 @@ export const en = {
         fileTooLarge: (name: string, max: string) => `“${name}” is too large; a file has at most ${max}.`,
         tooLarge: (max: string) => `Together the files are too large; an artifact has at most ${max}.`,
         progress: (done: string, all: string) => `${done} of ${all}`,
-        replacedMeanwhile:
-            'Somebody replaced this artifact in the meantime. Close this window and look at the new version first.',
+        replacedMeanwhile: (number: number, name: string) =>
+            `This artifact was replaced in the meantime: version ${number} by ${name} is the current one. Close this window and look at it first.`,
+        twice: (name: string) => `“${name}” is there twice.`,
         hours24: '24 hours',
     },
 

@@ -132,6 +132,7 @@ function Opened({ artifact }: { artifact: ArtifactDetails }) {
                                 title={title}
                                 sight={sight}
                                 chosen={file}
+                                hasList={panel === 'files'}
                                 onChoose={(path) => change('file', path)}
                             />
                         )}
@@ -157,17 +158,25 @@ function Opened({ artifact }: { artifact: ArtifactDetails }) {
     );
 }
 
-type ContentProps = { title: string; sight: Sight; chosen?: string; onChoose: (path: string) => void };
+type ContentProps = {
+    title: string;
+    sight: Sight;
+    chosen?: string;
+    /** Whether the files are listed also beside a page the artifact begins with. */
+    hasList: boolean;
+    onChoose: (path: string) => void;
+};
 
-function Content({ title, sight, chosen, onChoose }: ContentProps) {
+function Content({ title, sight, chosen, hasList, onChoose }: ContentProps) {
     const styles = useStyles();
     const { files, version } = sight;
     const start = version.start_path ?? undefined;
     const find = (wanted?: string) => files.find(({ path }) => path === wanted);
-    const file = start === undefined ? (find(chosen) ?? files[0]) : find(start);
+    const isListed = start === undefined || hasList;
+    const file = (isListed ? find(chosen) : undefined) ?? find(start) ?? files[0];
     return (
         <>
-            {start === undefined && <FileList files={files} chosen={file?.path} onChoose={onChoose} />}
+            {isListed && <FileList files={files} chosen={file?.path} onChoose={onChoose} />}
             <main className={styles.content}>
                 {file !== undefined && <FileView title={title} sight={sight} file={file} />}
             </main>

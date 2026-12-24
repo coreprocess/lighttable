@@ -19,6 +19,8 @@ use crate::{
 /// One message names no more artifacts than this.
 const MAX_ARTIFACTS: usize = 50;
 const MAX_RECIPIENTS: usize = 500;
+/// More files of an artifact are not named to a crew: it finds them all when it opens it.
+const MAX_FILES_NAMED: usize = 200;
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -69,7 +71,7 @@ pub struct Passed {
     /// What the crew may do now; at most what the sender may.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub right: Option<Right>,
-    /// The artifact as the sender sees it.
+    /// The artifact as the sender sees it, with its first 200 files.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub artifact: Option<Details>,
 }
@@ -93,7 +95,8 @@ pub async fn pass(
     for Address { id, right } in message.artifacts {
         let passed = async {
             let right = actions::pass(&state, &sender, &id, &to, right).await?;
-            let artifact = actions::details(&state, &sender, &id).await?;
+            let mut artifact = actions::details(&state, &sender, &id).await?;
+            artifact.files.truncate(MAX_FILES_NAMED);
             ApiResult::Ok((right, artifact))
         };
         data.push(match passed.await {
@@ -144,11 +147,13 @@ pub struct Reached {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub people_without_access: Vec<String>,
-    /// Groups it is not shared with as a whole; some of their members may still have access.
+    /// Groups it is not shared with as a whole; some of their members may still have access. Guests in a group never
+    /// have.
     pub groups_without_access: Vec<String>,
 }
 
-/// Which of these people and groups can open artifacts, before something is posted where they read.
+/// Which of these people and groups can open artifacts, before something is posted where they read. People ask only
+/// about what they may edit: who may only read does not learn who else can.
 #[utoipa::path(post, path = "/v1/reach", request_body = Audience,
     responses((status = 200, body = List<Reached>), Failures))]
 pub async fn reach(
@@ -179,12 +184,17 @@ async fn reached(
     id: &str,
     audience: &Audience,
 ) -> ApiResult<Reached> {
-    let artifact = access::open(state, caller, id, Right::Read).await?.artifact;
+    let needed = if caller.is_service {
+        Right::Read
+    } else {
+        Right::Edit
+    };
+    let artifact = access::open(state, caller, id, needed).await?.artifact;
     let facts = &artifact.facts;
     let mut people = Vec::new();
     for person in &audience.people {
         let holder = Holder::Person(person.clone());
-        let members = access::members(state, facts, &holder, false, Right::Read).await?;
+        let members = access::members(state, facts, &holder, false, Right::Read, true).await?;
         if facts.right_of(&holder, &members).is_none() {
             people.push(person.clone());
         }
@@ -209,7 +219,7 @@ pub async fn forget(
     State(state): State<Arc<AppState>>,
     Ids(crew_id): Ids<String>,
 ) -> ApiResult<StatusCode> {
-    state.db.forget_crew(&crew_id).await?;
-    tracing::info!(target: "audit", action = "forget_crew", id = crew_id);
+    let deleted = state.db.forget_crew(&crew_id).await?;
+    tracing::info!(target: "audit", action = "forget_crew", id = crew_id, ?deleted);
     Ok(DONE)
 }

@@ -28,7 +28,12 @@ export function ReportFrame({ className, label, address, sight }: Props) {
             const request = toRequest(data);
             if (request?.type === 'open') {
                 setTarget(request.url);
-            } else if (request?.type === 'save' && sight.files.some(({ path }) => path === request.path)) {
+            } else if (
+                request?.type === 'save' &&
+                // a click in the frame counts for this page, too; without one a report saves nothing
+                navigator.userActivation.isActive &&
+                sight.files.some(({ path }) => path === request.path)
+            ) {
                 save(downloadAddress(sight.base, request.path));
             }
         };

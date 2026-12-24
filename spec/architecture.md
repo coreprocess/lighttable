@@ -27,7 +27,7 @@ both together. A correction to one belongs in the other, too.
 An **artifact** has **versions**, a version has **files**, a file refers to a **blob**. A blob is one object in the
 store, named by its ID. A version is written while its number is missing; completing it gives it the next number and makes
 it the current one, in one transaction. Versions never change afterwards. A version that starts from the files of
-another refers to the same blobs.
+another refers to the same blobs, and a file whose content the artifact already has is not kept a second time.
 
 **Grants** say who has which right: a person, a group, the organisation, a crew. **Passes** say what a crew was given in
 messages, and by whom; a pass gives no more than its giver has at the moment it is used. The **owner** only decides in
@@ -41,7 +41,8 @@ a crew shares an artifact without naming one, the person who started the crew ge
 their account are shown to admins.
 
 **Ends.** What only crews can open ends after hours, what people can open after days. The first person or group that gets a
-right moves the end to the longer term. Replacing the files begins the term again. When a crew is deleted, what only it
+right moves the end to the longer term. Replacing the files begins the term again. Every end is a time that is written down when it is set, so
+other terms change none of them. When a crew is deleted, what only it
 could open is deleted, too. A deleted artifact leaves a row that lets its address say so, without a title.
 
 ## 3. Ways in
@@ -73,18 +74,17 @@ A report is HTML that an agent wrote after reading anything at all. So it is tre
 - It is shown in a frame with `sandbox="allow-scripts"`, and the same sandbox is set by the policy of the answer. The frame
   has an origin of its own that is equal to no other: no cookies, no storage, no access to the page around it.
 - The policy allows files below `/content/<token>/files/` and what is written into the page. No other host, no form.
-- The policy of the web app allows frames only from itself and the sign-in page of Entra ID, so the frame cannot be led to
-  another host.
+- The policy of the web app allows frames only from itself, so the frame cannot be led to another host.
 - A small script that Lighttable puts first (`hook.js`) reports clicks on links that lead out. The web app shows the target
-  and opens it when the person agrees. The script is a convenience; the isolation does not depend on it, except for the
-  removal of WebRTC, which no policy covers.
+  and opens it when the person agrees, and it saves a file of the artifact only right after a click. The script is a convenience; the isolation does not depend on it, except for the
+  removal of WebRTC, which no policy covers. So scripts run only in HTML that has a place for it: not in XML or SVG.
 - `Sec-Fetch-Dest` tells whether an answer goes into a frame. A page that would fill a tab is saved instead, and so is one
   for which the browser says nothing.
 - PDF files are shown by the browser's own viewer, which does not start in a sandbox. They get a policy without scripts.
 
 ## 5. Cleaning up
 
-Each pod looks every minute; an advisory lock lets one of them work at a time. Rows of ended artifacts, versions and links go
+Each pod looks every minute; an advisory lock lets one of them look at a time. Rows of ended artifacts, versions and links go
 first. Then blobs nothing refers to are marked, deleted in the store, and forgotten when the store confirmed it. A blob
 has its row before the upload begins, so an upload that was cut off is found as well.
 

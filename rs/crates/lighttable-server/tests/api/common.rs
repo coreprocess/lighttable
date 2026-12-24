@@ -1,6 +1,6 @@
 //! A server with people, groups and files.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -8,11 +8,11 @@ use axum::{
     http::{HeaderMap, Request, StatusCode, header},
     response::Response,
 };
-use lighttable_core::id::random_token;
+use lighttable_core::{directory::Directory, id::random_token};
 use lighttable_db::testing::TestDb;
 use lighttable_directory::Sample;
 use lighttable_server::{
-    AppState, app,
+    AppState, Uploads, app,
     config::{Config, SignIn},
     identity::{ACTING_HEADER, Authenticator},
 };
@@ -180,6 +180,23 @@ impl Server {
         variables: &[(&str, &str)],
         authority: Option<&str>,
     ) -> Self {
+        let sample = Sample::from_json(PEOPLE).expect("a directory");
+        Self::knowing(test_db, files, variables, authority, Arc::new(sample))
+    }
+
+    /// Another pod, which asks this directory about people and groups.
+    pub fn another_knowing(&self, directory: Arc<dyn Directory>) -> Self {
+        let (test_db, files) = (Arc::clone(&self.test_db), Arc::clone(&self.files));
+        Self::knowing(test_db, files, &[("SIGN_IN", "open")], None, directory)
+    }
+
+    fn knowing(
+        test_db: Arc<TestDb>,
+        files: Arc<Files>,
+        variables: &[(&str, &str)],
+        authority: Option<&str>,
+        directory: Arc<dyn Directory>,
+    ) -> Self {
         let store = format!("file://{}", files.0.display());
         let base = [
             ("PUBLIC_URL", "http://localhost:8080"),
@@ -209,8 +226,11 @@ impl Server {
             config,
             db: test_db.db.clone(),
             store,
-            directory: Arc::new(sample),
-            uploads: Semaphore::new(4),
+            directory,
+            uploads: Uploads {
+                turns: Semaphore::new(4),
+                patience: Duration::from_millis(300),
+            },
         });
         Self {
             router: app(Arc::clone(&state)),
@@ -293,9 +313,12 @@ impl Server {
         text(&created["id"])
     }
 
+    /// To replace the version that is there now.
     pub async fn upload_link(&self, who: &As, id: &str) -> String {
+        let artifact = format!("/v1/artifacts/{id}");
+        let artifact = self.get(who, &artifact).await.expect(200);
         let path = format!("/v1/artifacts/{id}/links");
-        let body = json!({"direction": "upload"});
+        let body = json!({"direction": "upload", "based_on": artifact["current"]["number"]});
         text(&self.post(who, &path, body).await.expect(201)["url"])
     }
 

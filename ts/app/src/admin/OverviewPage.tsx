@@ -38,9 +38,8 @@ export function OverviewPage() {
     const editors = ({ editors, is_open_to_people, others }: Overview) => {
         const names = formats.names(editors.map(({ name }) => name));
         const warning = <span className={styles.warning}>{admin.nobody}</span>;
-        const whoElse = others - editors.length;
         const first = !is_open_to_people ? admin.private : editors.length === 0 ? warning : names;
-        return whoElse > 0 ? <TwoLines first={first} second={admin.others(whoElse)} /> : first;
+        return others > 0 ? <TwoLines first={first} second={admin.others(others)} /> : first;
     };
     const actions = (artifact: Overview) => (
         <span className={layout.rowCentered}>
@@ -85,13 +84,14 @@ export function OverviewPage() {
     return (
         <AdminPage title={admin.all} actions={filters}>
             <Loaded query={query}>
-                {({ pages }) =>
-                    pages.flat().length === 0 ? (
+                {({ pages }) => {
+                    const items = pages.flatMap(({ data }) => data);
+                    return items.length === 0 ? (
                         <EmptyNote>{nothing}</EmptyNote>
                     ) : (
-                        <DataTable label={admin.all} columns={columns} items={pages.flat()} />
-                    )
-                }
+                        <DataTable label={admin.all} columns={columns} items={items} />
+                    );
+                }}
             </Loaded>
             {query.hasNextPage && (
                 <Button

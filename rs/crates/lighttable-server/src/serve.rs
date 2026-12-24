@@ -6,11 +6,11 @@ use lighttable_core::directory::Directory;
 use lighttable_db::{Cipher, Db};
 use lighttable_directory::{Cached, Graph, Sample, tokens};
 use lighttable_store::Store;
-use tokio::{net::TcpListener, sync::Semaphore};
+use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    AppState, UPLOADS_AT_ONCE, app,
+    AppState, Uploads, app,
     config::{self, Config, SignIn},
     identity::Authenticator,
     mcp, worker,
@@ -55,7 +55,7 @@ pub async fn run() -> Result<(), Failure> {
         db,
         store,
         directory,
-        uploads: Semaphore::new(UPLOADS_AT_ONCE),
+        uploads: Uploads::default(),
     });
     let stop = CancellationToken::new();
     let worker = {

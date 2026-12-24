@@ -17,17 +17,21 @@ const PEOPLE_AT_ONCE: i64 = 50;
 
 /// Works until the pod stops. Several pods may do it at once.
 pub async fn run(state: &AppState, stop: CancellationToken) {
-    loop {
-        if let Err(error) = sweep(&state.db, &state.store).await {
-            tracing::error!(%error, "cleaning up failed; tried again soon");
+    let rounds = async {
+        loop {
+            if let Err(error) = sweep(&state.db, &state.store).await {
+                tracing::error!(%error, "cleaning up failed; tried again soon");
+            }
+            if let Err(error) = check_people(&state.db, state.directory.as_ref()).await {
+                tracing::error!(%error, "people were not checked; tried again soon");
+            }
+            tokio::time::sleep(PAUSE).await;
         }
-        if let Err(error) = check_people(&state.db, state.directory.as_ref()).await {
-            tracing::error!(%error, "people were not checked; tried again soon");
-        }
-        tokio::select! {
-            () = tokio::time::sleep(PAUSE) => {}
-            () = stop.cancelled() => return,
-        }
+    };
+    // a round can end anywhere: another one finds what it left
+    tokio::select! {
+        () = rounds => {}
+        () = stop.cancelled() => {}
     }
 }
 
@@ -57,7 +61,6 @@ pub async fn check_people(db: &Db, directory: &dyn Directory) -> Result<()> {
                 }
                 db.set_checked(&id, found.as_ref()).await?;
             }
-            // tomorrow is early enough
             Err(error) => tracing::warn!(%error, "a person was not looked up"),
         }
     }

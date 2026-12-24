@@ -12,7 +12,8 @@ use time::OffsetDateTime;
 use crate::{
     Asking, Db,
     artifacts::{Locked, locked},
-    commit, known, settings,
+    commit, known,
+    links::replaced,
 };
 
 #[derive(FromRow)]
@@ -23,14 +24,14 @@ pub(crate) struct VersionRow {
     pub author_id: String,
     pub author_name: String,
     pub created_at: OffsetDateTime,
-    pub replaced_at: Option<OffsetDateTime>,
+    pub ends_at: Option<OffsetDateTime>,
     pub files: i32,
     pub bytes: i64,
     pub start_path: Option<String>,
 }
 
 impl VersionRow {
-    pub fn into_version(self, deleted_at: Option<Timestamp>) -> Result<Version> {
+    pub fn into_version(self) -> Result<Version> {
         Ok(Version {
             number: known(self.number)?.unsigned_abs(),
             by: Author {
@@ -41,7 +42,7 @@ impl VersionRow {
             files: self.files.unsigned_abs(),
             bytes: self.bytes.unsigned_abs(),
             start_path: self.start_path,
-            deleted_at,
+            deleted_at: self.ends_at.map(Timestamp::from),
         })
     }
 }
@@ -112,9 +113,11 @@ pub(crate) async fn publish(
     let start = lighttable_core::path::start_of(paths.iter().map(|(path, _)| path.as_str()));
     let id = &artifact.row.id;
     let number = artifact.row.last_number + 1;
-    sqlx::query("update versions set replaced_at = now() where artifact_id = $1 and number = $2")
+    let end = Timestamp::now() + artifact.terms.version_lifetime();
+    sqlx::query("update versions set ends_at = $3 where artifact_id = $1 and number = $2")
         .bind(id)
         .bind(artifact.row.current_number)
+        .bind(OffsetDateTime::from(end))
         .execute(&mut *tx)
         .await
         .map_err(Error::internal)?;
@@ -148,20 +151,17 @@ fn row_number(number: u32) -> Result<i32> {
 impl Db {
     /// All versions, the newest first.
     pub async fn versions(&self, artifact_id: &str) -> Result<Vec<Version>> {
-        let lifetime = settings::terms(&self.pool).await?.version_lifetime();
         let rows: Vec<VersionRow> = sqlx::query_as(
-            "select * from versions where artifact_id = $1 and number is not null order by number desc",
+            "select v.artifact_id, v.number, v.author_kind, v.author_id, v.author_name, v.created_at, v.files, v.bytes,
+                 v.start_path, case when v.ends_at is not null then least(v.ends_at, a.expires_at) end as ends_at
+             from versions v join artifacts a on a.id = v.artifact_id
+             where v.artifact_id = $1 and v.number is not null order by v.number desc",
         )
         .bind(artifact_id)
         .fetch_all(&self.pool)
         .await
         .map_err(Error::internal)?;
-        rows.into_iter()
-            .map(|row| {
-                let deleted_at = row.replaced_at.map(|at| Timestamp::from(at) + lifetime);
-                row.into_version(deleted_at)
-            })
-            .collect()
+        rows.into_iter().map(VersionRow::into_version).collect()
     }
 
     /// What files and links refer to.
@@ -174,16 +174,27 @@ impl Db {
             .map_err(Error::internal)
     }
 
-    /// Makes an old version the current one again, as a new version. Returns its number.
-    pub async fn restore(&self, asking: Asking<'_>, id: &str, number: u32) -> Result<u32> {
+    /// Makes an old version the current one again, as a new version, if `based_on` is still the current one. Returns
+    /// its number.
+    pub async fn restore(
+        &self,
+        asking: Asking<'_>,
+        id: &str,
+        number: u32,
+        based_on: u32,
+    ) -> Result<u32> {
         let number = row_number(number)?;
         let mut tx = self.begin().await?;
         let artifact = locked(&mut tx, id).await?;
         artifact.check(asking, Right::Edit)?;
-        if artifact.row.current_number == Some(number) {
+        let current = artifact.row.current_number;
+        if current != Some(row_number(based_on)?) {
+            return Err(replaced(&mut tx, id, current).await);
+        }
+        if current == Some(number) {
             return Err(Error::conflict("This is the current version already."));
         }
-        let version = draft(&mut tx, asking, id, artifact.row.current_number).await?;
+        let version = draft(&mut tx, asking, id, current).await?;
         copy_files(&mut tx, id, number, &version).await?;
         let new = publish(&mut tx, &artifact, &version).await?;
         commit(tx).await?;

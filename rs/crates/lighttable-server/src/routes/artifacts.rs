@@ -12,7 +12,7 @@ use lighttable_db::artifacts::{New, Query, View};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use super::{DONE, List};
+use super::{DONE, List, Page};
 use crate::{
     AppState,
     actions::{self, Link},
@@ -46,7 +46,7 @@ pub struct ListQuery {
     /// Part of the title.
     #[serde(default)]
     pub q: String,
-    /// The last artifact of the page before.
+    /// `next` of the page before.
     pub after: Option<String>,
     /// 50 when absent, at most 200.
     pub limit: Option<u32>,
@@ -54,28 +54,32 @@ pub struct ListQuery {
 
 /// What the caller can open, the ones changed last first.
 #[utoipa::path(get, path = "/v1/artifacts", params(ListQuery),
-    responses((status = 200, body = List<Summary>), Failures))]
+    responses((status = 200, body = Page<Summary>), Failures))]
 pub async fn list(
     State(state): State<Arc<AppState>>,
     caller: Caller,
     Params(query): Params<ListQuery>,
-) -> ApiResult<Json<List<Summary>>> {
+) -> ApiResult<Json<Page<Summary>>> {
     let view = match query.view {
         Which::Mine => View::Mine,
         Which::Shared => View::Shared,
         Which::All => View::All,
     };
-    let page = page(&query.q, query.after.as_deref(), query.limit);
-    let data = actions::list(&state, &caller, view, page).await?;
-    Ok(Json(List { data }))
+    let page = page(&query.q, query.after.as_deref(), query.limit)?;
+    let listed = actions::list(&state, &caller, view, page).await?;
+    Ok(Json(Page {
+        data: listed.summaries,
+        next: listed.next.map(|place| place.to_string()),
+        is_incomplete: listed.is_incomplete,
+    }))
 }
 
-pub fn page<'a>(text: &'a str, after: Option<&'a str>, limit: Option<u32>) -> Query<'a> {
-    Query {
+pub fn page<'a>(text: &'a str, after: Option<&str>, limit: Option<u32>) -> ApiResult<Query<'a>> {
+    Ok(Query {
         text: text.trim(),
-        after,
+        after: after.map(str::parse).transpose()?,
         limit: limit.unwrap_or(PAGE).clamp(1, MAX_PAGE),
-    }
+    })
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -156,7 +160,8 @@ pub enum NewLink {
     },
     /// Fills one new version, which replaces the current one when it is complete.
     Upload {
-        /// The version the caller knows. If it is not the current one any more, the link is refused.
+        /// The version the caller worked from; required once there is one. If it is not the current one any more, the
+        /// link is refused.
         based_on: Option<u32>,
         /// Starts with the files of the current version instead of none.
         #[serde(default)]
@@ -305,12 +310,10 @@ pub async fn contacts(
     State(state): State<Arc<AppState>>,
     Ids(id): Ids<String>,
 ) -> ApiResult<Json<List<Contact>>> {
-    let grants = state.db.artifact(&id).await?.facts.grants.into_iter();
-    let editors = grants
-        .filter(|grant| grant.right == Right::Edit && matches!(grant.to, Recipient::Person(_)));
-    let contacts = editors.map(|grant| Contact {
-        name: grant.name,
-        mail: grant.mail,
+    let facts = state.db.artifact(&id).await?.facts;
+    let contacts = facts.editors().map(|grant| Contact {
+        name: grant.name.clone(),
+        mail: grant.mail.clone(),
     });
     Ok(Json(List {
         data: contacts.collect(),
@@ -329,6 +332,13 @@ pub async fn versions(
     Ok(Json(List { data }))
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Restoration {
+    /// The version the caller knows as the current one. If it is not any more, nothing is restored.
+    pub based_on: u32,
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Restored {
     /// The number of the new version.
@@ -337,13 +347,15 @@ pub struct Restored {
 
 /// Makes an old version the current one again, as a new version.
 #[utoipa::path(post, path = "/v1/artifacts/{id}/versions/{number}/restore",
-    params(("id" = String, Path), ("number" = u32, Path)), responses((status = 200, body = Restored), Failures))]
+    params(("id" = String, Path), ("number" = u32, Path)), request_body = Restoration,
+    responses((status = 200, body = Restored), Failures))]
 pub async fn restore(
     State(state): State<Arc<AppState>>,
     caller: Caller,
     Ids((id, number)): Ids<(String, u32)>,
+    Body(Restoration { based_on }): Body<Restoration>,
 ) -> ApiResult<Json<Restored>> {
-    let version = actions::restore(&state, &caller, &id, number).await?;
+    let version = actions::restore(&state, &caller, &id, number, based_on).await?;
     Ok(Json(Restored { version }))
 }
 

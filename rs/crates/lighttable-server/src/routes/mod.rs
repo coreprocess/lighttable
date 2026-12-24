@@ -17,6 +17,17 @@ pub struct List<T: ToSchema> {
     pub data: Vec<T>,
 }
 
+/// A part of a longer list.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Page<T: ToSchema> {
+    pub data: Vec<T>,
+    /// The value of `after` for the next part; absent at the end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    /// The directory could not be reached, so entries that were shared with a group can be missing.
+    pub is_incomplete: bool,
+}
+
 const DONE: StatusCode = StatusCode::NO_CONTENT;
 
 /// What a browser needs before anyone signed in.

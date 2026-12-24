@@ -5,7 +5,7 @@ use std::time::Duration;
 use lighttable_core::{Error, Result, Timestamp, terms::DRAFT_LIFETIME};
 use time::OffsetDateTime;
 
-use crate::{Db, artifacts::bury, commit, settings};
+use crate::{Db, artifacts::bury, commit};
 
 /// An upload takes no longer than this; an object that is not stored by then was given up.
 pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
@@ -59,8 +59,9 @@ impl Db {
                 .map_err(Error::internal)?;
         }
         self.unlink_objects(limit).await?;
+        // in any order, so that objects the store does not delete keep nobody waiting
         sqlx::query_scalar(
-            "select id from blobs where state = 'deleting' order by created_at limit $1",
+            "select id from blobs where state = 'deleting' order by random() limit $1",
         )
         .bind(limit)
         .fetch_all(&self.pool)
@@ -99,9 +100,7 @@ impl Db {
 
     /// Old versions, uploads nobody completed, and artifacts that never got a file.
     async fn end_versions(&self) -> Result<()> {
-        let lifetime = settings::terms(&self.pool).await?.version_lifetime();
-        sqlx::query("delete from versions where replaced_at < $1")
-            .bind(before(lifetime))
+        sqlx::query("delete from versions where ends_at <= now()")
             .execute(&self.pool)
             .await
             .map_err(Error::internal)?;
@@ -110,15 +109,24 @@ impl Db {
             .execute(&self.pool)
             .await
             .map_err(Error::internal)?;
-        sqlx::query(
-            "delete from artifacts a where current_number is null and created_at < $1
-             and not exists (select from versions v where v.artifact_id = a.id)",
+        // with the rows held, so that nobody begins an upload between looking and deleting
+        let mut tx = self.begin().await?;
+        let empty: Vec<String> = sqlx::query_scalar(
+            "select id from artifacts where current_number is null and created_at < $1 for update skip locked",
         )
         .bind(before(DRAFT_LIFETIME))
-        .execute(&self.pool)
+        .fetch_all(&mut *tx)
         .await
         .map_err(Error::internal)?;
-        Ok(())
+        sqlx::query(
+            "delete from artifacts a where id = any($1)
+             and not exists (select from versions v where v.artifact_id = a.id)",
+        )
+        .bind(empty)
+        .execute(&mut *tx)
+        .await
+        .map_err(Error::internal)?;
+        commit(tx).await
     }
 
     /// Marks stored objects no file refers to. New references are made only while the artifact's row is held, so its

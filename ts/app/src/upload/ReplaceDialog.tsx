@@ -1,8 +1,10 @@
 import { Text } from '@fluentui/react-components';
 import { useQuery } from '@tanstack/react-query';
+import { answer } from '@this/lighttable-api/client.ts';
 import { errorKind } from '@this/lighttable-api/error.ts';
 import type { ArtifactDetails } from '@this/lighttable-api/types.ts';
 import { useState } from 'react';
+import { api } from '../api.ts';
 import { useWords } from '../language/LanguageContext.tsx';
 import { termsQuery } from '../queries.ts';
 import { Hint } from '../ui/ErrorMessage.tsx';
@@ -24,6 +26,11 @@ export function ReplaceDialog({ artifact, onDone, onClose }: Props) {
     const [basedOn] = useState(artifact.current?.number);
     const { sent, run } = useSending();
 
+    const currentVersion = async () => {
+        const params = { path: { id: artifact.id } };
+        const { current } = await answer(api.GET('/v1/artifacts/{id}', { params }));
+        return current ?? undefined;
+    };
     const submit = async () => {
         if (selection === undefined) {
             throw new Hint(texts.upload.chooseFirst);
@@ -31,10 +38,11 @@ export function ReplaceDialog({ artifact, onDone, onClose }: Props) {
         try {
             await run((signal, onProgress) => upload({ id: artifact.id, basedOn, selection, signal, onProgress }));
         } catch (error) {
-            if (errorKind(error) === 'conflict_error') {
-                throw new Hint(texts.upload.replacedMeanwhile, { cause: error });
+            const now = errorKind(error) === 'conflict_error' ? await currentVersion() : undefined;
+            if (now === undefined || now.number === basedOn) {
+                throw error;
             }
-            throw error;
+            throw new Hint(texts.upload.replacedMeanwhile(now.number, now.by.name), { cause: error });
         }
     };
     const days = terms.data?.version_days;

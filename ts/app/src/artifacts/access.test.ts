@@ -34,7 +34,13 @@ test('a crew counts once, however it got its right', () => {
 });
 
 test('what was shared by name comes from a person, the rest from a team', () => {
-    expect(sharedBy(artifact([person('ben', 'Ben'), sales]), 'ben', en)).toBe('Ada');
-    expect(sharedBy(artifact([everyone, sales]), 'ben', en)).toBe('Sales');
-    expect(sharedBy(artifact([everyone]), 'ben', en)).toBe('Everyone in the organisation');
+    const from = (grants: Grant[]) => sharedBy({ ...artifact(grants), right: 'read' }, 'ben', en);
+    expect(from([person('ben', 'Ben'), sales])).toBe('Ada');
+    expect(from([everyone, sales])).toBe('Sales');
+    expect(from([everyone])).toBe('Everyone in the organisation');
+});
+
+test('an editor is told the team that lets them edit', () => {
+    const support: Grant = { kind: 'group', id: 'support', name: 'Support', right: 'edit' };
+    expect(sharedBy(artifact([sales, support]), 'ben', en)).toBe('Support');
 });

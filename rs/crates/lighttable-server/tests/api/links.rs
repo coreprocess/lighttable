@@ -95,7 +95,8 @@ async fn a_program_uploads_and_reads() {
     );
     assert_eq!(part.header("content-range"), "bytes 1-3/5");
     let none = server.fetch(&file, &[("range", "bytes=5-")]).await;
-    assert_eq!(none.status, 416);
+    assert_eq!(none.header("content-range"), "bytes */5");
+    assert_eq!(none.refused(416).0, "invalid_request_error");
     let known = format!("\"{HELLO_SHA256}\"");
     let known = server.fetch(&file, &[("if-none-match", &known)]).await;
     assert_eq!(known.status, 304);
@@ -118,6 +119,12 @@ async fn a_link_does_one_thing() {
     for unknown in ["/l/invented", "/l/invented/manifest.json", "/l/"] {
         server.fetch(unknown, &[]).await.refused(404);
     }
+    let manifest = format!("{}/manifest.json", local(&read));
+    let nobody = token(None);
+    let refused = server.post(&nobody, &manifest, json!({})).await;
+    assert_eq!(refused.refused(405).0, "invalid_request_error");
+    let long = json!({"files": "x".repeat(20_000)});
+    server.complete(&upload, long).await.refused(400);
     // the token is no sign-in, and a sign-in no token
     let secret = read.rsplit('/').next().expect("a token").to_owned();
     server
@@ -196,7 +203,7 @@ async fn limits_hold() {
     server
         .put(&link, "b", Body::from_stream(broken))
         .await
-        .refused(400);
+        .refused(503);
     let done = server
         .complete(&link, json!({"files": 5}))
         .await
@@ -227,6 +234,9 @@ async fn nobody_overwrites_what_they_do_not_know() {
     let (_, message) = refused.refused(409);
     assert!(message.contains('2'), "names the version: {message}");
     server.post(&ada, &path, upload(1)).await.refused(409);
+    let unsaid = server.post(&ada, &path, json!({"direction": "upload"}));
+    let (_, message) = unsaid.await.refused(400);
+    assert!(message.contains("based_on"), "{message}");
     let keep = json!({"direction": "upload", "based_on": 2, "keep_files": true});
     let keep = server.post(&ada, &path, keep).await.expect(201);
     server
@@ -237,6 +247,40 @@ async fn nobody_overwrites_what_they_do_not_know() {
         .complete(&text(&keep["url"]), json!({"files": 2}))
         .await;
     assert_eq!(kept.expect(200)["version"], 3);
+}
+
+#[tokio::test]
+async fn a_link_to_an_old_version_is_for_editors() {
+    let server = Server::new().await;
+    let ada = person("ada");
+    let id = server.artifact(&ada, "Report").await;
+    server.share(&ada, &id, to("ben"), "edit").await.expect(204);
+    let current = server.read_link(&person("ben"), &id).await;
+    server.fill(&ada, &id, &[("note.txt", "Again")]).await;
+    let path = format!("/v1/artifacts/{id}/links");
+    let old = json!({"direction": "read", "version": 1});
+    let old = server.post(&person("ben"), &path, old).await.expect(201);
+    let old = format!("{}/files/note.txt", text(&old["url"]));
+    assert_eq!(server.fetch(&old, &[]).await.bytes, b"Hello");
+    server.share(&ada, &id, to("ben"), "read").await.expect(204);
+    server.fetch(&old, &[]).await.refused(403);
+    // it was the current one when Ben got the link
+    let current = format!("{current}/files/note.txt");
+    assert_eq!(server.fetch(&current, &[]).await.bytes, b"Hello");
+}
+
+#[tokio::test]
+async fn whoever_waits_too_long_for_a_turn_comes_back() {
+    let server = Server::new().await;
+    let ada = person("ada");
+    let id = server.draft(&ada, "Report").await;
+    let link = server.upload_link(&ada, &id).await;
+    let turns = server.state.uploads.turns.acquire_many(4).await;
+    let busy = server.put(&link, "a.txt", "a").await;
+    drop(turns.expect("free"));
+    assert_eq!(busy.header("retry-after"), "5");
+    assert_eq!(busy.refused(503).0, "unavailable_error");
+    server.put(&link, "a.txt", "a").await.expect(201);
 }
 
 #[tokio::test]

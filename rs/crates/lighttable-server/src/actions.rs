@@ -4,15 +4,15 @@ use std::{collections::HashSet, time::Duration};
 
 use lighttable_core::{
     Error, Timestamp,
-    access::{Actor, Grant, Holder, Recipient, Right},
+    access::{Actor, Grant, Holder, Person, Recipient, Right},
     artifact::{Artifact, Version},
     directory::DirectoryPerson,
     id::{Kind, is_id},
 };
 use lighttable_db::{
     Asking,
-    artifacts::{New, Query, View},
-    links::{Direction, NewLink},
+    artifacts::{Cursor, New, Query, View},
+    links::NewLink,
 };
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -20,7 +20,7 @@ use utoipa::ToSchema;
 use crate::{
     AppState,
     access::{self, Opened, no_access},
-    error::{ApiError, ApiResult},
+    error::{ApiError, ApiResult, ErrorKind},
     identity::Caller,
     shape::{Details, Summary},
 };
@@ -38,8 +38,8 @@ pub fn note(action: &'static str, id: &str, actor: &Actor) {
     );
 }
 
-/// A link for a program.
-#[derive(Debug, Serialize, ToSchema)]
+/// A link for a program. It has no `Debug`, so that the secret cannot end up in a log.
+#[derive(Serialize, ToSchema)]
 pub struct Link {
     /// The address with the secret in it.
     pub url: String,
@@ -72,26 +72,48 @@ async fn open(state: &AppState, caller: &Caller, id: &str, right: Right) -> ApiR
     access::open(state, caller, id, right).await
 }
 
+/// A part of a list.
+pub struct Listed {
+    pub summaries: Vec<Summary>,
+    /// Where the next part begins; nothing after the last one.
+    pub next: Option<Cursor>,
+    /// The directory did not answer, so artifacts that were shared with a group can be missing.
+    pub is_incomplete: bool,
+}
+
 /// The artifacts the caller can open, the ones changed last first.
 pub async fn list(
     state: &AppState,
     caller: &Caller,
     view: View,
     query: Query<'_>,
-) -> ApiResult<Vec<Summary>> {
+) -> ApiResult<Listed> {
+    let limit = query.limit as usize;
+    let (mut next, mut is_incomplete) = (None, false);
     let holder = &caller.actor.holder;
     let artifacts = match holder {
         Holder::Person(id) => {
             let groups = state.db.groups_in_use().await?;
-            let groups = match view {
-                View::Mine => HashSet::new(),
-                _ if groups.is_empty() => groups,
-                _ => state.directory.groups_of(id, &groups).await?,
+            let groups = if groups.is_empty() {
+                groups
+            } else {
+                let found = state.directory.groups_of(id, &groups).await;
+                found.unwrap_or_else(|error| {
+                    tracing::warn!(%error, "a list was made without the directory");
+                    is_incomplete = true;
+                    HashSet::new()
+                })
             };
-            state
+            let found = state
                 .db
                 .artifacts_of_person(id, &groups, view, query)
-                .await?
+                .await?;
+            let last = found.last().filter(|_| found.len() == limit);
+            next = last.map(|artifact| Cursor {
+                changed_at: artifact.changed_at,
+                id: artifact.id.clone(),
+            });
+            found
         }
         Holder::Crew(id) => {
             let text = query.text.to_lowercase();
@@ -103,9 +125,17 @@ pub async fn list(
     };
     let mut summaries = Vec::with_capacity(artifacts.len());
     for artifact in artifacts {
-        summaries.extend(summary(state, caller, artifact).await?);
+        match summary(state, caller, artifact).await {
+            Ok(summary) => summaries.extend(summary),
+            Err(error) if error.kind() == ErrorKind::UnavailableError => is_incomplete = true,
+            Err(error) => return Err(error),
+        }
     }
-    Ok(summaries)
+    Ok(Listed {
+        summaries,
+        next,
+        is_incomplete,
+    })
 }
 
 async fn summary(
@@ -120,6 +150,7 @@ async fn summary(
         holder,
         caller.is_member,
         Right::Read,
+        false,
     )
     .await?;
     Ok(Summary::of(&state.config, artifact, holder, &members))
@@ -140,6 +171,10 @@ pub async fn details(state: &AppState, caller: &Caller, id: &str) -> ApiResult<D
 }
 
 pub async fn create(state: &AppState, caller: &Caller, new: New<'_>) -> ApiResult<Summary> {
+    // whom a service acts for did not sign in here
+    if let (Holder::Person(id), false) = (&caller.actor.holder, caller.is_member) {
+        member(state, id).await?;
+    }
     let id = state.db.create_artifact(&caller.actor, new).await?;
     note("create", &id, &caller.actor);
     let artifact = state.db.artifact(&id).await?;
@@ -232,20 +267,23 @@ pub async fn share(
 ) -> ApiResult<()> {
     let opened = open(state, caller, id, Right::Edit).await?;
     let unknown = |what: &str| ApiError::from(Error::not_found(what));
-    let (name, mail) = match &to {
+    // the ID as the directory writes it: rights are compared letter by letter
+    let (to, name, mail) = match to {
         Recipient::Person(person) => {
-            let person = member(state, person).await?;
-            (person.name, person.mail)
+            let person = member(state, &person).await?;
+            (Recipient::Person(person.id), person.name, person.mail)
         }
         Recipient::Group(group) => {
-            let group = state.directory.group(group).await?;
-            (group.ok_or_else(|| unknown("The group"))?.name, None)
+            let group = state.directory.group(&group).await?;
+            let group = group.ok_or_else(|| unknown("The group"))?;
+            (Recipient::Group(group.id), group.name, None)
         }
-        Recipient::Organisation => (String::new(), None),
+        Recipient::Organisation => (to, String::new(), None),
         Recipient::Crew(_) => {
             let known = state.db.principal_name(&to).await?;
             let name = crew_name.filter(|_| caller.is_service).or(known);
-            (name.ok_or_else(|| unknown("The crew"))?, None)
+            let name = name.ok_or_else(|| unknown("The crew"))?;
+            (to, name, None)
         }
     };
     let grant = Grant {
@@ -254,10 +292,11 @@ pub async fn share(
         mail,
         right,
     };
-    state
-        .db
-        .share(opened.asking(&caller.actor), id, &grant)
-        .await?;
+    let actor = Actor {
+        started_by: starter(state, caller, &opened.artifact, &grant).await?,
+        ..caller.actor.clone()
+    };
+    state.db.share(opened.asking(&actor), id, &grant).await?;
     tracing::info!(
         target: "audit",
         action = "share",
@@ -269,6 +308,28 @@ pub async fn share(
         right = right.name(),
     );
     Ok(())
+}
+
+/// Who started the crew that shares. When they would have to look after the artifact, only if they can sign in.
+async fn starter(
+    state: &AppState,
+    caller: &Caller,
+    artifact: &Artifact,
+    grant: &Grant,
+) -> ApiResult<Option<Person>> {
+    let Some(starter) = &caller.actor.started_by else {
+        return Ok(None);
+    };
+    let names_editor = grant.right == Right::Edit && matches!(grant.to, Recipient::Person(_));
+    if !grant.to.is_people() || names_editor || artifact.facts.has_editor() {
+        return Ok(Some(starter.clone()));
+    }
+    let found = state.directory.person(&starter.id).await?;
+    let found = found.filter(|person| !person.is_guest);
+    Ok(found.map(|person| Person {
+        id: person.id,
+        name: person.name,
+    }))
 }
 
 /// Somebody of the organisation.
@@ -313,11 +374,17 @@ pub async fn versions(state: &AppState, caller: &Caller, id: &str) -> ApiResult<
 }
 
 /// Returns the number of the new version.
-pub async fn restore(state: &AppState, caller: &Caller, id: &str, number: u32) -> ApiResult<u32> {
+pub async fn restore(
+    state: &AppState,
+    caller: &Caller,
+    id: &str,
+    number: u32,
+    based_on: u32,
+) -> ApiResult<u32> {
     let opened = open(state, caller, id, Right::Edit).await?;
     let new = state
         .db
-        .restore(opened.asking(&caller.actor), id, number)
+        .restore(opened.asking(&caller.actor), id, number, based_on)
         .await?;
     note("restore", id, &caller.actor);
     Ok(new)
@@ -344,8 +411,7 @@ pub async fn issuer(state: &AppState, link: &lighttable_db::links::Link) -> ApiR
         is_member: false,
         is_service: false,
     };
-    let right = Direction::right(link.direction);
-    access::open(state, &caller, &link.artifact_id, right).await
+    access::admit(state, &caller, &link.artifact_id, link.needed).await
 }
 
 /// People and groups to share with. Guests are left out.

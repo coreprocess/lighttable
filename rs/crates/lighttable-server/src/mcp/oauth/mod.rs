@@ -39,7 +39,7 @@ use sha2::{Digest, Sha256};
 use tower_http::set_header::SetResponseHeaderLayer;
 use url::Url;
 
-use self::{clients::Client, entra::EntraClient};
+use self::{clients::Client, entra::EntraClient, pages::Language};
 use super::PATH;
 use crate::{
     AppState,
@@ -218,6 +218,7 @@ impl Attempt {
 /// Shows the person who asks. Nothing is sent to Entra yet.
 async fn ask(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     query: Result<Params<Authorization>, ApiError>,
 ) -> Response {
     let Params(query) = match query {
@@ -252,7 +253,13 @@ async fn ask(
         Ok(attempt) => {
             let cookie = set_cookie(&state, &cookie, &cookie_value, ATTEMPT_LIFETIME);
             let host = clients::host(&query.redirect_uri);
-            let page = pages::consent(AUTHORIZE, client.name.as_deref(), &host, &attempt);
+            let page = pages::consent(
+                Language::of(&headers),
+                AUTHORIZE,
+                client.name.as_deref(),
+                &host,
+                &attempt,
+            );
             (cookie, page).into_response()
         }
         Err(error) => return_error(&state, &query.redirect_uri, query.state.as_deref(), &error),

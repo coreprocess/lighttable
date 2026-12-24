@@ -32,7 +32,7 @@
           {
             "name": "after",
             "in": "query",
-            "description": "The last artifact of the page before.",
+            "description": "`next` of the page before.",
             "required": false,
             "schema": {
               "type": "string"
@@ -55,7 +55,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/List_Overview"
+                  "$ref": "#/components/schemas/Page_Overview"
                 }
               }
             }
@@ -169,7 +169,7 @@
     },
     "/v1/admin/artifacts/{id}/editor": {
       "put": {
-        "summary": "Gives an artifact to a person, who may edit it from then on. Editors without an account lose their right.",
+        "summary": "Gives an artifact to a person, who may edit it from then on. Editors without an account lose their right.\nAdmins give it to themselves only when nobody with an account may edit it.",
         "operationId": "transfer",
         "parameters": [
           {
@@ -322,7 +322,7 @@
           {
             "name": "after",
             "in": "query",
-            "description": "The last artifact of the page before.",
+            "description": "`next` of the page before.",
             "required": false,
             "schema": {
               "type": "string"
@@ -345,7 +345,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/List_Summary"
+                  "$ref": "#/components/schemas/Page_Summary"
                 }
               }
             }
@@ -1148,6 +1148,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Restoration"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -1528,7 +1538,7 @@
     },
     "/v1/reach": {
       "post": {
-        "summary": "Which of these people and groups can open artifacts, before something is posted where they read.",
+        "summary": "Which of these people and groups can open artifacts, before something is posted where they read. People ask only\nabout what they may edit: who may only read does not learn who else can.",
         "operationId": "reach",
         "requestBody": {
           "content": {
@@ -2080,7 +2090,7 @@
       },
       "Link": {
         "type": "object",
-        "description": "A link for a program.",
+        "description": "A link for a program. It has no `Debug`, so that the secret cannot end up in a log.",
         "required": [
           "url",
           "expires_at"
@@ -2132,70 +2142,6 @@
           }
         }
       },
-      "List_Overview": {
-        "type": "object",
-        "required": [
-          "data"
-        ],
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "id",
-                "title",
-                "creator_name",
-                "editors",
-                "is_open_to_people",
-                "others",
-                "changed_at",
-                "expires_at",
-                "bytes"
-              ],
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "title": {
-                  "type": "string"
-                },
-                "creator_name": {
-                  "type": "string"
-                },
-                "editors": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Person"
-                  },
-                  "description": "People who may edit it and still have an account."
-                },
-                "is_open_to_people": {
-                  "type": "boolean"
-                },
-                "others": {
-                  "type": "integer",
-                  "format": "int32",
-                  "description": "How many others can open it: people, groups, the organisation and crews.",
-                  "minimum": 0
-                },
-                "changed_at": {
-                  "$ref": "#/components/schemas/Timestamp"
-                },
-                "expires_at": {
-                  "$ref": "#/components/schemas/Timestamp"
-                },
-                "bytes": {
-                  "type": "integer",
-                  "format": "int64",
-                  "description": "Of all versions together.",
-                  "minimum": 0
-                }
-              }
-            }
-          }
-        }
-      },
       "List_Passed": {
         "type": "object",
         "required": [
@@ -2232,7 +2178,7 @@
                   "oneOf": [
                     {
                       "$ref": "#/components/schemas/Details",
-                      "description": "The artifact as the sender sees it."
+                      "description": "The artifact as the sender sees it, with its first 200 files."
                     },
                     {
                       "type": "null"
@@ -2286,97 +2232,7 @@
                   "items": {
                     "type": "string"
                   },
-                  "description": "Groups it is not shared with as a whole; some of their members may still have access."
-                }
-              }
-            }
-          }
-        }
-      },
-      "List_Summary": {
-        "type": "object",
-        "required": [
-          "data"
-        ],
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "id",
-                "title",
-                "address",
-                "created_at",
-                "changed_at",
-                "expires_at",
-                "creator",
-                "is_own",
-                "is_open_to_people",
-                "right",
-                "grants",
-                "passes"
-              ],
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "title": {
-                  "type": "string"
-                },
-                "address": {
-                  "type": "string",
-                  "description": "Where people open it, and what agents are given."
-                },
-                "created_at": {
-                  "$ref": "#/components/schemas/Timestamp"
-                },
-                "changed_at": {
-                  "$ref": "#/components/schemas/Timestamp",
-                  "description": "When the title, the files or the recipients changed last."
-                },
-                "expires_at": {
-                  "$ref": "#/components/schemas/Timestamp"
-                },
-                "creator": {
-                  "$ref": "#/components/schemas/Author"
-                },
-                "is_own": {
-                  "type": "boolean",
-                  "description": "Whether it is listed as the asking person's own."
-                },
-                "is_open_to_people": {
-                  "type": "boolean",
-                  "description": "Whether people can open it; until then it is private to agents and ends sooner."
-                },
-                "current": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/Version",
-                      "description": "Absent until something was uploaded."
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "right": {
-                  "$ref": "#/components/schemas/Right",
-                  "description": "What the asking side may do."
-                },
-                "grants": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Grant"
-                  },
-                  "description": "Who can open it. Who may only read sees only what reaches themselves."
-                },
-                "passes": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Pass"
-                  },
-                  "description": "Which crews were given it in messages; only for those who may edit."
+                  "description": "Groups it is not shared with as a whole; some of their members may still have access. Guests in a group never\nhave."
                 }
               }
             }
@@ -2572,7 +2428,7 @@
                   "null"
                 ],
                 "format": "int32",
-                "description": "The version the caller knows. If it is not the current one any more, the link is refused.",
+                "description": "The version the caller worked from; required once there is one. If it is not the current one any more, the\nlink is refused.",
                 "minimum": 0
               },
               "keep_files": {
@@ -2654,7 +2510,7 @@
           "others": {
             "type": "integer",
             "format": "int32",
-            "description": "How many others can open it: people, groups, the organisation and crews.",
+            "description": "How many can open it beside these editors: people with an account, groups, the organisation and crews.",
             "minimum": 0
           },
           "changed_at": {
@@ -2666,8 +2522,188 @@
           "bytes": {
             "type": "integer",
             "format": "int64",
-            "description": "Of all versions together.",
+            "description": "What it takes in the store, all versions together.",
             "minimum": 0
+          }
+        }
+      },
+      "Page_Overview": {
+        "type": "object",
+        "description": "A part of a longer list.",
+        "required": [
+          "data",
+          "is_incomplete"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "title",
+                "creator_name",
+                "editors",
+                "is_open_to_people",
+                "others",
+                "changed_at",
+                "expires_at",
+                "bytes"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "creator_name": {
+                  "type": "string"
+                },
+                "editors": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Person"
+                  },
+                  "description": "People who may edit it and still have an account."
+                },
+                "is_open_to_people": {
+                  "type": "boolean"
+                },
+                "others": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "How many can open it beside these editors: people with an account, groups, the organisation and crews.",
+                  "minimum": 0
+                },
+                "changed_at": {
+                  "$ref": "#/components/schemas/Timestamp"
+                },
+                "expires_at": {
+                  "$ref": "#/components/schemas/Timestamp"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "What it takes in the store, all versions together.",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The value of `after` for the next part; absent at the end."
+          },
+          "is_incomplete": {
+            "type": "boolean",
+            "description": "The directory could not be reached, so entries that were shared with a group can be missing."
+          }
+        }
+      },
+      "Page_Summary": {
+        "type": "object",
+        "description": "A part of a longer list.",
+        "required": [
+          "data",
+          "is_incomplete"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "title",
+                "address",
+                "created_at",
+                "changed_at",
+                "expires_at",
+                "creator",
+                "is_own",
+                "is_open_to_people",
+                "right",
+                "grants",
+                "passes"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "address": {
+                  "type": "string",
+                  "description": "Where people open it, and what agents are given."
+                },
+                "created_at": {
+                  "$ref": "#/components/schemas/Timestamp"
+                },
+                "changed_at": {
+                  "$ref": "#/components/schemas/Timestamp",
+                  "description": "When the title, the files or the recipients changed last."
+                },
+                "expires_at": {
+                  "$ref": "#/components/schemas/Timestamp"
+                },
+                "creator": {
+                  "$ref": "#/components/schemas/Author"
+                },
+                "is_own": {
+                  "type": "boolean",
+                  "description": "Whether it is listed as the asking person's own."
+                },
+                "is_open_to_people": {
+                  "type": "boolean",
+                  "description": "Whether people can open it; until then it is private to agents and ends sooner."
+                },
+                "current": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Version",
+                      "description": "Absent until something was uploaded."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "right": {
+                  "$ref": "#/components/schemas/Right",
+                  "description": "What the asking side may do."
+                },
+                "grants": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Grant"
+                  },
+                  "description": "Who can open it. Who may only read sees only what reaches themselves."
+                },
+                "passes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Pass"
+                  },
+                  "description": "Which crews were given it in messages; only for those who may edit."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The value of `after` for the next part; absent at the end."
+          },
+          "is_incomplete": {
+            "type": "boolean",
+            "description": "The directory could not be reached, so entries that were shared with a group can be missing."
           }
         }
       },
@@ -2728,7 +2764,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Details",
-                "description": "The artifact as the sender sees it."
+                "description": "The artifact as the sender sees it, with its first 200 files."
               },
               {
                 "type": "null"
@@ -2787,7 +2823,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Groups it is not shared with as a whole; some of their members may still have access."
+            "description": "Groups it is not shared with as a whole; some of their members may still have access. Guests in a group never\nhave."
           }
         }
       },
@@ -2875,6 +2911,21 @@
         "properties": {
           "title": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Restoration": {
+        "type": "object",
+        "required": [
+          "based_on"
+        ],
+        "properties": {
+          "based_on": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version the caller knows as the current one. If it is not any more, nothing is restored.",
+            "minimum": 0
           }
         },
         "additionalProperties": false

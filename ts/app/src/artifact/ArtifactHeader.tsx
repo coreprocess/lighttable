@@ -15,6 +15,7 @@ import {
     CalendarAddRegular,
     ChevronLeftRegular,
     DeleteRegular,
+    FolderOpenRegular,
     HistoryRegular,
     LinkRegular,
     MoreHorizontalRegular,
@@ -74,7 +75,7 @@ export type Dialog = 'replace' | 'rename' | 'extend' | 'delete';
 type Props = {
     artifact: ArtifactDetails;
     sight?: Sight;
-    onPanel: (panel: 'share' | 'versions') => void;
+    onPanel: (panel: 'share' | 'versions' | 'files') => void;
     onDialog: (dialog: Dialog) => void;
 };
 
@@ -83,6 +84,8 @@ export function ArtifactHeader({ artifact, sight, onPanel, onDialog }: Props) {
     const { texts } = useWords();
     const navigate = useNavigate();
     const { title, is_own, right, address } = artifact;
+    // behind the page the artifact begins with
+    const hasHiddenFiles = sight !== undefined && !!sight.version.start_path && sight.files.length > 1;
     return (
         <header className={styles.header}>
             <Button
@@ -111,7 +114,13 @@ export function ArtifactHeader({ artifact, sight, onPanel, onDialog }: Props) {
                     <CopyButton text={address} label={texts.artifact.copyAddress} icon={<LinkRegular />} />
                 )}
                 {sight !== undefined && <Download sight={sight} />}
-                {right === 'edit' && <More onDialog={onDialog} />}
+                {(right === 'edit' || hasHiddenFiles) && (
+                    <More
+                        canEdit={right === 'edit'}
+                        onFiles={hasHiddenFiles ? () => onPanel('files') : undefined}
+                        onDialog={onDialog}
+                    />
+                )}
             </div>
         </header>
     );
@@ -153,7 +162,9 @@ function Download({ sight }: { sight: Sight }) {
     );
 }
 
-function More({ onDialog }: { onDialog: (dialog: Dialog) => void }) {
+type MoreProps = { canEdit: boolean; onFiles?: () => void; onDialog: (dialog: Dialog) => void };
+
+function More({ canEdit, onFiles, onDialog }: MoreProps) {
     const { texts } = useWords();
     return (
         <Menu>
@@ -162,18 +173,27 @@ function More({ onDialog }: { onDialog: (dialog: Dialog) => void }) {
             </MenuTrigger>
             <MenuPopover>
                 <MenuList>
-                    <MenuItem icon={<ArrowUploadRegular />} onClick={() => onDialog('replace')}>
-                        {texts.upload.replaceTitle}
-                    </MenuItem>
-                    <MenuItem icon={<RenameRegular />} onClick={() => onDialog('rename')}>
-                        {texts.artifact.rename}
-                    </MenuItem>
-                    <MenuItem icon={<CalendarAddRegular />} onClick={() => onDialog('extend')}>
-                        {texts.extend.title}
-                    </MenuItem>
-                    <MenuItem icon={<DeleteRegular />} onClick={() => onDialog('delete')}>
-                        {texts.common.delete}
-                    </MenuItem>
+                    {onFiles && (
+                        <MenuItem icon={<FolderOpenRegular />} onClick={onFiles}>
+                            {texts.artifact.allFiles}
+                        </MenuItem>
+                    )}
+                    {canEdit && (
+                        <>
+                            <MenuItem icon={<ArrowUploadRegular />} onClick={() => onDialog('replace')}>
+                                {texts.upload.replaceTitle}
+                            </MenuItem>
+                            <MenuItem icon={<RenameRegular />} onClick={() => onDialog('rename')}>
+                                {texts.artifact.rename}
+                            </MenuItem>
+                            <MenuItem icon={<CalendarAddRegular />} onClick={() => onDialog('extend')}>
+                                {texts.extend.title}
+                            </MenuItem>
+                            <MenuItem icon={<DeleteRegular />} onClick={() => onDialog('delete')}>
+                                {texts.common.delete}
+                            </MenuItem>
+                        </>
+                    )}
                 </MenuList>
             </MenuPopover>
         </Menu>

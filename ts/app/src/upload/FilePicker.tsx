@@ -61,6 +61,8 @@ export function FilePicker({ selection, isDisabled, onSelect }: Props) {
             const reason = taken && problemOf(taken, me.limits, texts, formats);
             if (reason !== undefined) {
                 setProblem(new Hint(reason));
+                // the one before is not what the person wants any more
+                onSelect(undefined);
             } else if (taken !== undefined) {
                 onSelect(taken);
             }

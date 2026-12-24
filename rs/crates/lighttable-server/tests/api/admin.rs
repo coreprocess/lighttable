@@ -1,8 +1,11 @@
 //! What admins do.
 
+use std::sync::Arc;
+
+use lighttable_directory::Sample;
 use serde_json::json;
 
-use crate::common::{Server, each, person, to};
+use crate::common::{Server, each, for_person, person, to};
 
 #[tokio::test]
 async fn admins_see_and_transfer_but_do_not_read() {
@@ -37,6 +40,7 @@ async fn admins_see_and_transfer_but_do_not_read() {
     assert_eq!(each(&left["data"], "id"), [id.as_str()]);
 
     let editor = format!("/v1/admin/artifacts/{id}/editor");
+    let to_root = Some(json!({"person_id": "root", "reason": "Curious"}));
     let to_ben = |reason: &str| Some(json!({"person_id": "ben", "reason": reason}));
     server
         .send(&root, "PUT", &editor, to_ben(" "))
@@ -46,6 +50,8 @@ async fn admins_see_and_transfer_but_do_not_read() {
         .send(&root, "PUT", &editor, to_ben("Ada left"))
         .await
         .expect(204);
+    let taken = server.send(&root, "PUT", &editor, to_root).await;
+    assert_eq!(taken.refused(409).0, "conflict_error", "Ben is there");
     let to_guest = Some(json!({"person_id": "gus", "reason": "x"}));
     server
         .send(&root, "PUT", &editor, to_guest)
@@ -115,9 +121,10 @@ async fn an_admin_deletes_with_a_reason() {
 #[tokio::test]
 async fn the_worker_notices_who_left() {
     let server = Server::new().await;
-    let gone = json!({"person": {"id": "left", "name": "Left"}});
-    let left = crate::common::acting(gone);
-    server.artifact(&left, "Report").await;
+    let past = r#"{"people": [{"id": "left", "name": "Left"}], "groups": []}"#;
+    let past = Sample::from_json(past).expect("a directory");
+    let past = server.another_knowing(Arc::new(past));
+    past.artifact(&for_person("left"), "Report").await;
     let alone = "/v1/admin/artifacts?without_person=true";
     let state = &server.state;
     lighttable_server::worker::check_people(&state.db, state.directory.as_ref())

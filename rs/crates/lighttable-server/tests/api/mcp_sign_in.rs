@@ -315,6 +315,7 @@ async fn the_api_takes_tokens_of_members_and_of_its_service() {
     // the service has a token of its own and says for whom it acts
     let service = stage.entra.token(|claims| {
         claims["scp"] = Value::Null;
+        claims["sub"] = claims["oid"].clone();
         claims["roles"] = json!(["Lighttable.Service"]);
     });
     let service = token(Some(service));

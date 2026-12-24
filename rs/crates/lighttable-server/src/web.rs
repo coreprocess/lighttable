@@ -15,11 +15,10 @@ use tower_http::{
 use crate::{config::Config, error::ApiError};
 
 /// Only this server's scripts run. Styles are written into the page by the component library; the sign-in library
-/// talks to Microsoft and renews sign-ins in a hidden frame. Artifacts are shown in frames whose own policy isolates
-/// them (`content`).
+/// talks to Microsoft. Artifacts are shown in frames whose own policy isolates them (`content`).
 const CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
      img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://login.microsoftonline.com; \
-     frame-src 'self' https://login.microsoftonline.com; frame-ancestors 'self'; base-uri 'none'; \
+     frame-src 'self'; frame-ancestors 'self'; base-uri 'none'; \
      form-action 'none'; object-src 'none'";
 /// The build puts a hash into the names of these files.
 const HASHED: &str = "public, max-age=31536000, immutable";

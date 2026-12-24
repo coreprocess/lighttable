@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use lighttable_core::{Error, Timestamp};
+use lighttable_core::{Error, Timestamp, terms::Terms};
 
 use crate::common::{Bench, crew, person};
 
@@ -71,10 +71,72 @@ async fn files_go_with_the_last_version_that_has_them() {
         "both files are in version 2"
     );
     bench.replace(&ada, &id, "third.txt").await;
-    bench.sql("update versions set replaced_at = now() - interval '31 days' where artifact_id = $1 and number = 2", &id)
+    bench
+        .sql(
+            "update versions set ends_at = now() where artifact_id = $1 and number = 2",
+            &id,
+        )
         .await;
     assert_eq!(db.sweep(100).await.expect("swept").len(), 2);
     assert_eq!(db.versions(&id).await.expect("versions").len(), 1);
+}
+
+#[tokio::test]
+async fn unchanged_files_are_stored_once() {
+    let bench = Bench::new().await;
+    let ada = person("ada");
+    let id = bench.artifact(&ada, "Report").await;
+    bench.replace(&ada, &id, "index.html").await;
+    let db = bench.db();
+    let left_over = db.sweep(100).await.expect("swept");
+    assert_eq!(left_over.len(), 1, "what was uploaded again");
+    db.forget_objects(&left_over).await.expect("forgotten");
+    db.delete_version(bench.asking(&ada), &id, 1)
+        .await
+        .expect("deleted");
+    assert!(db.sweep(100).await.expect("swept").is_empty());
+    assert_eq!(db.files(&id, 2).await.expect("files").len(), 1);
+}
+
+#[tokio::test]
+async fn other_terms_change_no_end_that_is_set() {
+    let bench = Bench::new().await;
+    let ada = person("ada");
+    let (asking, db) = (bench.asking(&ada), bench.db());
+    let id = bench.artifact(&ada, "Report").await;
+    bench.replace(&ada, &id, "second.html").await;
+    let end = bench.read(&id).await.expires_at;
+    let first = async || {
+        let versions = db.versions(&id).await.expect("versions");
+        versions.last().expect("the first").deleted_at
+    };
+    let promised = first().await;
+    let terms = Terms {
+        private_hours: 1,
+        shared_days: 2,
+        version_days: 0,
+    };
+    db.set_terms(&terms).await.expect("set");
+    db.sweep(100).await.expect("swept");
+    assert_eq!(first().await, promised);
+    let extended = db.extend(asking, &id, None).await.expect("extended");
+    assert_eq!(extended, end, "extending never shortens by itself");
+
+    bench.replace(&ada, &id, "third.html").await;
+    db.sweep(100).await.expect("swept");
+    let left = db.versions(&id).await.expect("versions");
+    let left: Vec<u32> = left.iter().map(|version| version.number).collect();
+    assert_eq!(
+        left,
+        [3, 1],
+        "the second one was replaced under the new terms"
+    );
+    // nothing stays longer than the artifact, neither do links
+    let day = db.extend(asking, &id, Some(HOUR / 2)).await;
+    let end = day.expect("shortened");
+    assert_eq!(first().await, Some(end));
+    let link = db.read_link(asking, &id, None).await.expect("a link");
+    assert_eq!(link.expires_at, end);
 }
 
 #[tokio::test]

@@ -61,7 +61,8 @@ fn table() -> Vec<Route> {
         route("GET", one, READ),
         route("PATCH", one, EDIT).with(json!({"title": "Renamed"})),
         route("POST", "/v1/artifacts/{id}/links", READ).with(json!({"direction": "read"})),
-        route("POST", "/v1/artifacts/{id}/links", EDIT).with(json!({"direction": "upload"})),
+        route("POST", "/v1/artifacts/{id}/links", EDIT)
+            .with(json!({"direction": "upload", "based_on": 2})),
         // a service looks at nothing: it takes a link
         route(
             "POST",
@@ -76,7 +77,8 @@ fn table() -> Vec<Route> {
         // whoever has the address learns whom to ask
         route("GET", "/v1/artifacts/{id}/contacts", SIGNED_IN),
         route("GET", "/v1/artifacts/{id}/versions", EDIT),
-        route("POST", "/v1/artifacts/{id}/versions/{number}/restore", EDIT),
+        route("POST", "/v1/artifacts/{id}/versions/{number}/restore", EDIT)
+            .with(json!({"based_on": 2})),
         route("DELETE", "/v1/artifacts/{id}/versions/{number}", EDIT),
         route("POST", "/v1/reach", SIGNED_IN).with(json!({"artifacts": []})),
         route("GET", "/v1/admin/artifacts", ADMIN),

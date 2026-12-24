@@ -9,18 +9,17 @@ const PAGE = 50;
 const SIGHT_MS = 7 * 60 * 60 * 1000;
 export const SIGHT = 'sight';
 
-const last = (page: { id: string }[]) => (page.length < PAGE ? undefined : page.at(-1)?.id);
+const next = (page: { next?: string | null }) => page.next ?? undefined;
 
 export function artifactsQuery(view: 'mine' | 'shared', text: string) {
     return infiniteQueryOptions({
         queryKey: ['artifacts', view, text],
-        queryFn: async ({ pageParam }) => {
+        queryFn: ({ pageParam }) => {
             const query = { view, q: text, after: pageParam, limit: PAGE };
-            const { data } = await answer(api.GET('/v1/artifacts', { params: { query } }));
-            return data;
+            return answer(api.GET('/v1/artifacts', { params: { query } }));
         },
         initialPageParam: undefined as string | undefined,
-        getNextPageParam: last,
+        getNextPageParam: next,
         placeholderData: keepPreviousData,
     });
 }
@@ -28,13 +27,12 @@ export function artifactsQuery(view: 'mine' | 'shared', text: string) {
 export function overviewQuery(text: string, withoutPerson: boolean) {
     return infiniteQueryOptions({
         queryKey: ['overview', text, withoutPerson],
-        queryFn: async ({ pageParam }) => {
+        queryFn: ({ pageParam }) => {
             const query = { q: text, without_person: withoutPerson, after: pageParam, limit: PAGE };
-            const { data } = await answer(api.GET('/v1/admin/artifacts', { params: { query } }));
-            return data;
+            return answer(api.GET('/v1/admin/artifacts', { params: { query } }));
         },
         initialPageParam: undefined as string | undefined,
-        getNextPageParam: last,
+        getNextPageParam: next,
         placeholderData: keepPreviousData,
     });
 }

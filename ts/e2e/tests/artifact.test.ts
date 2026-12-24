@@ -120,7 +120,7 @@ test('a new version replaces the one the person saw, and no other', async ({ pag
     await choose('Fourth');
     await fill(page, 'anna', id, { 'index.html': '<h1>Third</h1>' });
     await button(page, 'Replace').click();
-    await expect(page.getByText('Somebody replaced this artifact in the meantime.')).toBeVisible();
+    await expect(page.getByText('version 3 by Anna Keller is the current one')).toBeVisible();
     await button(page, 'Cancel').click();
     await expect(report(page, title).getByRole('heading', { name: 'Third' })).toBeVisible();
 });
@@ -131,12 +131,22 @@ test('files without a first page are chosen from a list', async ({ page }) => {
         'Offer 50%.txt': 'Our offer',
         'plans/map.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="9"/>',
         'a.zip': 'PK',
+        'numbers.csv': 'name;sum\nRent;3',
+        // without the frame's rules it would run
+        'page.xml': '<html xmlns="http://www.w3.org/1999/xhtml"><script>console.log("ran")</script></html>',
     };
     const { id, title } = await create(page, 'anna', files);
+    const messages: string[] = [];
+    page.on('console', (message) => messages.push(message.text()));
     await page.goto(`/a/${id}`);
     const list = page.getByRole('navigation', { name: 'Files' });
     await list.getByRole('button', { name: 'Offer 50%.txt' }).click();
     await expect(report(page, title).getByText('Our offer')).toBeVisible();
+    await list.getByRole('button', { name: 'numbers.csv' }).click();
+    await expect(report(page, title).getByText('Rent;3')).toBeVisible();
+    await list.getByRole('button', { name: 'page.xml' }).click();
+    await expect(report(page, title).getByText('console.log("ran")')).toBeVisible();
+    expect(messages).not.toContain('ran');
     await list.getByRole('button', { name: 'plans/map.svg' }).click();
     await expect(page.getByRole('img', { name: 'plans/map.svg' })).toBeVisible();
     await list.getByRole('button', { name: 'a.zip' }).click();
@@ -145,6 +155,21 @@ test('files without a first page are chosen from a list', async ({ page }) => {
     const download = page.waitForEvent('download');
     await page.getByRole('link', { name: 'Download all' }).click();
     expect((await download).suggestedFilename()).toBe(`${title}.zip`);
+});
+
+test('a reader finds the files behind the first page', async ({ page }) => {
+    await signInAs(page, 'ben');
+    const files = { 'index.html': '<h1>Start</h1>', 'notes.txt': 'The notes' };
+    const { id, title } = await create(page, 'anna', files);
+    await share(page, 'anna', id, { kind: 'person', id: 'ben', right: 'read' });
+    await page.goto(`/a/${id}`);
+    await button(page, 'More').click();
+    await expect(page.getByRole('menuitem')).toHaveText(['Show all files']);
+    await page.getByRole('menuitem').click();
+    const list = page.getByRole('navigation', { name: 'Files' });
+    await expect(list.getByRole('button', { name: 'index.html' })).toHaveAttribute('aria-current', 'true');
+    await list.getByRole('button', { name: 'notes.txt' }).click();
+    await expect(report(page, title).getByText('The notes')).toBeVisible();
 });
 
 test('an artifact is renamed, extended and deleted', async ({ page }) => {

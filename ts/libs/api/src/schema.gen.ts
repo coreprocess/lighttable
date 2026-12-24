@@ -43,7 +43,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Gives an artifact to a person, who may edit it from then on. Editors without an account lose their right. */
+        /**
+         * Gives an artifact to a person, who may edit it from then on. Editors without an account lose their right.
+         *     Admins give it to themselves only when nobody with an account may edit it.
+         */
         put: operations["transfer"];
         post?: never;
         delete?: never;
@@ -335,7 +338,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Which of these people and groups can open artifacts, before something is posted where they read. */
+        /**
+         * Which of these people and groups can open artifacts, before something is posted where they read. People ask only
+         *     about what they may edit: who may only read does not learn who else can.
+         */
         post: operations["reach"];
         delete?: never;
         options?: never;
@@ -477,7 +483,7 @@ export interface components {
             /** Format: int32 */
             files: number;
         };
-        /** @description A link for a program. */
+        /** @description A link for a program. It has no `Debug`, so that the secret cannot end up in a log. */
         Link: {
             /** @description The address with the secret in it. */
             url: string;
@@ -492,28 +498,6 @@ export interface components {
             data: {
                 name: string;
                 mail?: string | null;
-            }[];
-        };
-        List_Overview: {
-            data: {
-                id: string;
-                title: string;
-                creator_name: string;
-                /** @description People who may edit it and still have an account. */
-                editors: components["schemas"]["Person"][];
-                is_open_to_people: boolean;
-                /**
-                 * Format: int32
-                 * @description How many others can open it: people, groups, the organisation and crews.
-                 */
-                others: number;
-                changed_at: components["schemas"]["Timestamp"];
-                expires_at: components["schemas"]["Timestamp"];
-                /**
-                 * Format: int64
-                 * @description Of all versions together.
-                 */
-                bytes: number;
             }[];
         };
         List_Passed: {
@@ -531,32 +515,11 @@ export interface components {
                 outcome: components["schemas"]["Outcome"];
                 title?: string | null;
                 people_without_access: string[];
-                /** @description Groups it is not shared with as a whole; some of their members may still have access. */
+                /**
+                 * @description Groups it is not shared with as a whole; some of their members may still have access. Guests in a group never
+                 *     have.
+                 */
                 groups_without_access: string[];
-            }[];
-        };
-        List_Summary: {
-            data: {
-                id: string;
-                title: string;
-                /** @description Where people open it, and what agents are given. */
-                address: string;
-                created_at: components["schemas"]["Timestamp"];
-                /** @description When the title, the files or the recipients changed last. */
-                changed_at: components["schemas"]["Timestamp"];
-                expires_at: components["schemas"]["Timestamp"];
-                creator: components["schemas"]["Author"];
-                /** @description Whether it is listed as the asking person's own. */
-                is_own: boolean;
-                /** @description Whether people can open it; until then it is private to agents and ends sooner. */
-                is_open_to_people: boolean;
-                current?: components["schemas"]["Version"] | null;
-                /** @description What the asking side may do. */
-                right: components["schemas"]["Right"];
-                /** @description Who can open it. Who may only read sees only what reaches themselves. */
-                grants: components["schemas"]["Grant"][];
-                /** @description Which crews were given it in messages; only for those who may edit. */
-                passes: components["schemas"]["Pass"][];
             }[];
         };
         List_Version: {
@@ -617,7 +580,8 @@ export interface components {
         } | {
             /**
              * Format: int32
-             * @description The version the caller knows. If it is not the current one any more, the link is refused.
+             * @description The version the caller worked from; required once there is one. If it is not the current one any more, the
+             *     link is refused.
              */
             based_on?: number | null;
             /** @description Starts with the files of the current version instead of none. */
@@ -641,16 +605,72 @@ export interface components {
             is_open_to_people: boolean;
             /**
              * Format: int32
-             * @description How many others can open it: people, groups, the organisation and crews.
+             * @description How many can open it beside these editors: people with an account, groups, the organisation and crews.
              */
             others: number;
             changed_at: components["schemas"]["Timestamp"];
             expires_at: components["schemas"]["Timestamp"];
             /**
              * Format: int64
-             * @description Of all versions together.
+             * @description What it takes in the store, all versions together.
              */
             bytes: number;
+        };
+        /** @description A part of a longer list. */
+        Page_Overview: {
+            data: {
+                id: string;
+                title: string;
+                creator_name: string;
+                /** @description People who may edit it and still have an account. */
+                editors: components["schemas"]["Person"][];
+                is_open_to_people: boolean;
+                /**
+                 * Format: int32
+                 * @description How many can open it beside these editors: people with an account, groups, the organisation and crews.
+                 */
+                others: number;
+                changed_at: components["schemas"]["Timestamp"];
+                expires_at: components["schemas"]["Timestamp"];
+                /**
+                 * Format: int64
+                 * @description What it takes in the store, all versions together.
+                 */
+                bytes: number;
+            }[];
+            /** @description The value of `after` for the next part; absent at the end. */
+            next?: string | null;
+            /** @description The directory could not be reached, so entries that were shared with a group can be missing. */
+            is_incomplete: boolean;
+        };
+        /** @description A part of a longer list. */
+        Page_Summary: {
+            data: {
+                id: string;
+                title: string;
+                /** @description Where people open it, and what agents are given. */
+                address: string;
+                created_at: components["schemas"]["Timestamp"];
+                /** @description When the title, the files or the recipients changed last. */
+                changed_at: components["schemas"]["Timestamp"];
+                expires_at: components["schemas"]["Timestamp"];
+                creator: components["schemas"]["Author"];
+                /** @description Whether it is listed as the asking person's own. */
+                is_own: boolean;
+                /** @description Whether people can open it; until then it is private to agents and ends sooner. */
+                is_open_to_people: boolean;
+                current?: components["schemas"]["Version"] | null;
+                /** @description What the asking side may do. */
+                right: components["schemas"]["Right"];
+                /** @description Who can open it. Who may only read sees only what reaches themselves. */
+                grants: components["schemas"]["Grant"][];
+                /** @description Which crews were given it in messages; only for those who may edit. */
+                passes: components["schemas"]["Pass"][];
+            }[];
+            /** @description The value of `after` for the next part; absent at the end. */
+            next?: string | null;
+            /** @description The directory could not be reached, so entries that were shared with a group can be missing. */
+            is_incomplete: boolean;
         };
         /** @description What a crew may do because of an address in a message. */
         Pass: {
@@ -679,7 +699,10 @@ export interface components {
             outcome: components["schemas"]["Outcome"];
             title?: string | null;
             people_without_access: string[];
-            /** @description Groups it is not shared with as a whole; some of their members may still have access. */
+            /**
+             * @description Groups it is not shared with as a whole; some of their members may still have access. Guests in a group never
+             *     have.
+             */
             groups_without_access: string[];
         };
         /** @description Whom something is shared with. */
@@ -702,6 +725,13 @@ export interface components {
         };
         Rename: {
             title: string;
+        };
+        Restoration: {
+            /**
+             * Format: int32
+             * @description The version the caller knows as the current one. If it is not any more, nothing is restored.
+             */
+            based_on: number;
         };
         Restored: {
             /**
@@ -823,7 +853,7 @@ export interface operations {
                 q?: string;
                 /** @description Only what people can open and nobody with an account looks after. */
                 without_person?: boolean;
-                /** @description The last artifact of the page before. */
+                /** @description `next` of the page before. */
                 after?: string;
                 /** @description 50 when absent, at most 200. */
                 limit?: number;
@@ -839,7 +869,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["List_Overview"];
+                    "application/json": components["schemas"]["Page_Overview"];
                 };
             };
             /** @description The request was refused */
@@ -1005,7 +1035,7 @@ export interface operations {
                 view?: "mine" | "shared" | "all";
                 /** @description Part of the title. */
                 q?: string;
-                /** @description The last artifact of the page before. */
+                /** @description `next` of the page before. */
                 after?: string;
                 /** @description 50 when absent, at most 200. */
                 limit?: number;
@@ -1021,7 +1051,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["List_Summary"];
+                    "application/json": components["schemas"]["Page_Summary"];
                 };
             };
             /** @description The request was refused */
@@ -1545,7 +1575,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Restoration"];
+            };
+        };
         responses: {
             200: {
                 headers: {

@@ -7,7 +7,12 @@ use lighttable_core::{
     access::{Recipient, Right},
     directory::DirectoryPerson,
 };
-use lighttable_db::artifacts::{New, Query, View};
+use lighttable_db::{
+    Db,
+    artifacts::{Cursor, New, Query, View},
+    crews::Receiver,
+    testing::TestDb,
+};
 
 use crate::common::{Bench, crew, person, to_person};
 
@@ -108,7 +113,7 @@ async fn readers_change_nothing_and_strangers_see_nothing() {
             db.set_title(asking, &id, "Mine").await,
             db.extend(asking, &id, None).await.map(|_| ()),
             db.delete_artifact(asking, &id).await,
-            db.restore(asking, &id, 1).await.map(|_| ()),
+            db.restore(asking, &id, 1, 1).await.map(|_| ()),
             db.delete_version(asking, &id, 1).await,
             db.upload_link(asking, &id, None, false).await.map(|_| ()),
             db.unshare(asking, &id, &to_person("ada")).await,
@@ -165,8 +170,20 @@ async fn lists_hold_what_the_person_can_open() {
         ..EVERYTHING
     };
     assert_eq!(list(View::All, found).await, [direct.as_str()]);
+    let second = bench.read(&all[1]).await;
+    let place = Cursor {
+        changed_at: second.changed_at,
+        id: second.id,
+    };
+    assert_eq!(place.to_string().parse::<Cursor>().expect("a place"), place);
+    // the place stays when the artifact there is gone
+    bench
+        .db()
+        .delete_as_admin(&place.id)
+        .await
+        .expect("deleted");
     let page = Query {
-        after: Some(&all[1]),
+        after: Some(place),
         limit: 1,
         ..EVERYTHING
     };
@@ -222,8 +239,75 @@ async fn admins_find_what_nobody_looks_after() {
         mail: None,
         is_guest: false,
     };
-    db.transfer(&id, &eve).await.expect("transferred");
+    db.transfer("eve", &id, &eve).await.expect("transferred");
     assert!(left().await.is_empty());
     assert_eq!(bench.right(&bob, &id).await, None);
     assert_eq!(bench.right(&person("eve"), &id).await, Some(Right::Edit));
+    let ada = DirectoryPerson {
+        id: "ada".to_owned(),
+        name: "Ada".to_owned(),
+        ..eve
+    };
+    let taken = db.transfer("ada", &id, &ada).await;
+    assert!(
+        matches!(taken, Err(Error::Conflict(_))),
+        "Eve looks after it"
+    );
+}
+
+#[tokio::test]
+async fn admins_see_how_many_can_open_it() {
+    let bench = Bench::new().await;
+    let (ada, bob) = (person("ada"), person("bob"));
+    let id = bench.artifact(&ada, "Plan").await;
+    for to in [
+        to_person("bob"),
+        to_person("eve"),
+        Recipient::Organisation,
+        Recipient::Crew("one".to_owned()),
+    ] {
+        let shared = bench.share(&ada, &id, to, Right::Read).await;
+        shared.expect("shared");
+    }
+    // one of them has it already, and what Bob gives ends with his account
+    for (sender, crew_id) in [(&ada, "one"), (&ada, "two"), (&bob, "three")] {
+        let to = Receiver {
+            id: crew_id,
+            name: crew_id,
+        };
+        let passed = bench.db().pass(bench.asking(sender), &id, &to, Right::Read);
+        passed.await.expect("passed");
+    }
+    let others = async || {
+        let all = bench.db().overview(EVERYTHING, false).await;
+        all.expect("a list")[0].recipients
+    };
+    assert_eq!(others().await, 6);
+    bench.db().set_checked("bob", None).await.expect("noted");
+    assert_eq!(others().await, 4);
+    // he signs in again
+    let who = to_person("bob");
+    let back = bench.db().note_principal(&who, "Bob", None);
+    back.await.expect("noted");
+    assert_eq!(others().await, 6);
+}
+
+#[tokio::test]
+async fn of_two_editors_who_leave_at_once_one_stays() {
+    let bench = Bench::new().await;
+    let (ada, bob) = (person("ada"), person("bob"));
+    let other = Db::connect(&bench.test_db.url, TestDb::cipher()).await;
+    let other = other.expect("connected");
+    for round in 0..5 {
+        let id = bench.artifact(&ada, &format!("Plan {round}")).await;
+        let shared = bench.share(&ada, &id, to_person("bob"), Right::Edit);
+        shared.await.expect("shared");
+        let (first, second) = (to_person("ada"), to_person("bob"));
+        let left = tokio::join!(
+            bench.db().unshare(bench.asking(&ada), &id, &first),
+            other.unshare(bench.asking(&bob), &id, &second)
+        );
+        assert!(left.0.is_ok() != left.1.is_ok(), "{left:?}");
+        assert!(bench.read(&id).await.facts.has_editor());
+    }
 }

@@ -1,6 +1,7 @@
 //! Uploads and versions.
 
 use lighttable_core::Error;
+use lighttable_db::uploads::Stored;
 
 use crate::common::{Bench, LIMITS, person};
 
@@ -54,6 +55,31 @@ async fn limits_and_names_are_checked() {
 }
 
 #[tokio::test]
+async fn names_that_clash_are_noticed_when_they_come_at_once() {
+    let bench = Bench::new().await;
+    let ada = person("ada");
+    let id = bench.create(&ada, "Report").await;
+    let link = bench.upload_link(&ada, &id, false).await;
+    let (asking, db) = (bench.asking(&ada), bench.db());
+    let mut begun = Vec::new();
+    for path in ["a", "a/b"] {
+        let blob_id = db.begin_file(asking, &link, path, 1, &LIMITS).await;
+        begun.push((path, blob_id.expect("nothing is there yet")));
+    }
+    let mut outcomes = Vec::new();
+    for (path, blob_id) in begun {
+        let stored = Stored {
+            blob_id,
+            size: 1,
+            sha256: path.to_owned(),
+        };
+        let finished = db.finish_file(asking, &link, path, &stored, &LIMITS).await;
+        outcomes.push(finished.is_ok());
+    }
+    assert_eq!(outcomes, [true, false]);
+}
+
+#[tokio::test]
 async fn nobody_replaces_what_they_have_not_seen() {
     let bench = Bench::new().await;
     let (ada, bob) = (person("ada"), person("bob"));
@@ -98,12 +124,13 @@ async fn old_versions_come_back_as_new_ones() {
     let id = bench.artifact(&ada, "Report").await;
     bench.replace(&ada, &id, "other.html").await;
     let db = bench.db();
-    assert_eq!(db.restore(asking, &id, 1).await.expect("restored"), 3);
+    assert_eq!(db.restore(asking, &id, 1, 2).await.expect("restored"), 3);
     let files = db.files(&id, 3).await.expect("files");
     assert_eq!(files[0].path, "index.html");
     for refused in [
-        db.restore(asking, &id, 3).await,
-        db.restore(asking, &id, 9).await,
+        db.restore(asking, &id, 3, 3).await,
+        db.restore(asking, &id, 9, 3).await,
+        db.restore(asking, &id, 2, 2).await,
     ] {
         assert!(refused.is_err());
     }

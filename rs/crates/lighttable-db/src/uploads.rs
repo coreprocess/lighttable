@@ -51,6 +51,8 @@ pub struct Completed {
     pub title: String,
     pub number: u32,
     pub content: Content,
+    /// False when it was complete before.
+    pub is_new: bool,
 }
 
 /// The artifact and the state of the version the link fills: its number once it is complete, and what it is based on.
@@ -88,6 +90,25 @@ async fn beside(tx: &mut PgConnection, version_id: &str, path: &str) -> Result<C
     })
 }
 
+/// Names like these cannot be unpacked together.
+async fn check_name(tx: &mut PgConnection, version_id: &str, path: &str) -> Result<()> {
+    let clash: Option<String> = sqlx::query_scalar(
+        "select path from files where version_id = $1
+         and (starts_with(path, $2 || '/') or starts_with($2, path || '/')) limit 1",
+    )
+    .bind(version_id)
+    .bind(path)
+    .fetch_optional(tx)
+    .await
+    .map_err(Error::internal)?;
+    if let Some(clash) = clash {
+        return Err(Error::invalid(format!(
+            "'{path}' and '{clash}' cannot both be there: one would be a file and a folder at once."
+        )));
+    }
+    Ok(())
+}
+
 /// Whether one more file fits. The message goes to the agent that asked for the upload.
 fn check_room(beside: Content, size: u64, limits: &Limits) -> Result<()> {
     if beside.files >= limits.files {
@@ -122,21 +143,7 @@ impl Db {
             return Err(Error::conflict(COMPLETE));
         }
         check_room(beside(&mut tx, &link.version_id, path).await?, size, limits)?;
-        // names like these cannot be unpacked together
-        let clash: Option<String> = sqlx::query_scalar(
-            "select path from files where version_id = $1
-             and (starts_with(path, $2 || '/') or starts_with($2, path || '/')) limit 1",
-        )
-        .bind(&link.version_id)
-        .bind(path)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(Error::internal)?;
-        if let Some(clash) = clash {
-            return Err(Error::invalid(format!(
-                "'{path}' and '{clash}' cannot both be there: one would be a file and a folder at once."
-            )));
-        }
+        check_name(&mut tx, &link.version_id, path).await?;
         let id = new_id(Kind::Blob);
         sqlx::query("insert into blobs (id, artifact_id, state) values ($1, $2, 'uploading')")
             .bind(&id)
@@ -148,8 +155,8 @@ impl Db {
         Ok(id)
     }
 
-    /// Puts a stored object into the version, in place of the file that was there. An object that finds no place is
-    /// left for `sweep`.
+    /// Puts a stored object into the version, in place of the file that was there. If the artifact has the same
+    /// content already, that object is used. An object that finds no place is left for `sweep`.
     pub async fn finish_file(
         &self,
         asking: Asking<'_>,
@@ -170,6 +177,8 @@ impl Db {
                 stored.size,
                 limits,
             )?;
+            // another file may have come in meanwhile
+            check_name(&mut tx, &link.version_id, path).await?;
             let updated = sqlx::query(
                 "update blobs set state = 'stored', size = $2, sha256 = $3, created_at = now()
                  where id = $1 and state = 'uploading'",
@@ -181,17 +190,29 @@ impl Db {
             .await
             .map_err(Error::internal)?;
             if updated.rows_affected() == 0 {
-                return Err(Error::conflict(
-                    "The upload took too long. Upload the file again.",
+                return Err(Error::Unavailable(
+                    "The upload took too long. Send the file again.".to_owned(),
                 ));
             }
+            // the artifact's row is held, so the object that is found stays
+            let same: Option<String> = sqlx::query_scalar(
+                "select id from blobs
+                 where artifact_id = $1 and state = 'stored' and sha256 = $2 and size = $3 and id <> $4 limit 1",
+            )
+            .bind(&link.artifact_id)
+            .bind(&stored.sha256)
+            .bind(size)
+            .bind(&stored.blob_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(Error::internal)?;
             sqlx::query(
                 "insert into files (version_id, path, blob_id) values ($1, $2, $3)
                  on conflict (version_id, path) do update set blob_id = excluded.blob_id",
             )
             .bind(&link.version_id)
             .bind(path)
-            .bind(&stored.blob_id)
+            .bind(same.as_ref().unwrap_or(&stored.blob_id))
             .execute(&mut *tx)
             .await
             .map_err(Error::internal)?;
@@ -260,7 +281,8 @@ impl Db {
         Ok(row.map(|(size, sha256, blob)| (file((path.to_owned(), size, sha256)), blob)))
     }
 
-    /// Makes the uploaded files the current version, if they are what the uploader says and nobody was faster.
+    /// Makes the uploaded files the current version, if it holds what the uploader says and nobody was faster.
+    /// `files` and `bytes` count all files of the version, also those it began with.
     /// Completing twice changes nothing.
     pub async fn complete(
         &self,
@@ -279,13 +301,15 @@ impl Db {
                 title,
                 number: number.unsigned_abs(),
                 content,
+                is_new: false,
             });
         }
         let is_expected = files.is_none_or(|files| files == content.files)
             && bytes.is_none_or(|bytes| bytes == content.bytes);
         if !is_expected || content.files == 0 {
             return Err(Error::conflict(format!(
-                "{} files with {} bytes were uploaded. Upload what is missing, then complete again.",
+                "The new version holds {} files with {} bytes, not what you say. The manifest of the link lists them. \
+                 Upload what is missing, then complete again.",
                 content.files, content.bytes
             )));
         }
@@ -298,6 +322,7 @@ impl Db {
             title,
             number: number.unsigned_abs(),
             content,
+            is_new: true,
         })
     }
 }

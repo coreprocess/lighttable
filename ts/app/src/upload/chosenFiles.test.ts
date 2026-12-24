@@ -19,6 +19,14 @@ test('what lies side by side keeps its paths', () => {
     expect(toSelection([file('Thumbs.db')])).toBeUndefined();
 });
 
+test('the page inside the only folder comes first, as on the server', () => {
+    const start = (all: string[]) => startOf({ name: '', isFolder: true, files: all.map((path) => file(path)) });
+    expect(start(['site/index.html', 'site/a.png'])).toBe('site/index.html');
+    expect(start(['site/index.html', 'a.png'])).toBeUndefined();
+    expect(start(['site/a.html', 'site/b.png'])).toBeUndefined();
+    expect(start(['a.html', 'b.png'])).toBe('a.html');
+});
+
 test('the title comes from the name', () => {
     const title = (all: ChosenFile[]) => titleOf(toSelection(all) ?? { name: '?', isFolder: false, files: [] });
     expect(title([file('Plan 2.0.pdf')])).toBe('Plan 2.0');
@@ -39,4 +47,5 @@ test('what is too much is noticed before anything is sent', () => {
     expect(problem([file('a'), file('b'), file('c')])).toBe(en.upload.tooManyFiles(2));
     expect(problem([file('a', 11)])).toContain('“a” is too large');
     expect(problem([file('a', 10), file('b', 6)])).toContain('Together');
+    expect(problem([file('a'), file('a')])).toBe(en.upload.twice('a'));
 });

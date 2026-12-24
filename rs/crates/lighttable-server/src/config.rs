@@ -74,6 +74,13 @@ impl Config {
             .unwrap_or("127.0.0.1:8080")
             .parse()
             .map_err(|_| error("LISTEN: an address and a port, such as 0.0.0.0:8080"))?;
+        let public_url = web_address("PUBLIC_URL", &required("PUBLIC_URL")?)?;
+        if public_url.path() != "/"
+            || public_url.query().is_some()
+            || public_url.fragment().is_some()
+        {
+            return Err(error("PUBLIC_URL: a host of its own, without a path"));
+        }
         let sign_in = match (get("ENTRA_CLIENT_ID"), get("SIGN_IN").as_deref()) {
             (Some(client_id), None) => SignIn::Entra {
                 tenant_id: required("ENTRA_TENANT_ID")?,
@@ -100,7 +107,7 @@ impl Config {
         };
         Ok(Self {
             listen,
-            public_url: web_address("PUBLIC_URL", &required("PUBLIC_URL")?)?,
+            public_url,
             database_url: required("DATABASE_URL")?,
             master_key: required("MASTER_KEY")?,
             blob_store: required("BLOB_STORE")?,

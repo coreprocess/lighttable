@@ -13,6 +13,7 @@ export const de: Texts = {
         saved: 'Gespeichert',
         copy: 'Kopieren',
         copied: 'Kopiert',
+        notCopied: 'Nicht kopiert',
         remove: 'Entfernen',
         delete: 'Löschen',
         tryAgain: 'Noch einmal versuchen',
@@ -80,6 +81,10 @@ export const de: Texts = {
         noneShared: 'Mit dir hat noch niemand etwas geteilt.',
         noneFound: 'Kein Titel enthält diesen Text.',
         onlyYou: 'Nur du',
+        youAndOthers: 'Du und andere',
+        filesBy: (name) => `Dateien von ${name}`,
+        incomplete:
+            'Das Verzeichnis der Organisation antwortet gerade nicht. Was mit einem Team geteilt wurde, kann hier fehlen.',
         everyone: 'Alle in der Organisation',
         noCrew: 'keine Crew',
         crews: (count) => (count === 1 ? '1 Crew' : `${count} Crews`),
@@ -109,6 +114,7 @@ export const de: Texts = {
         more: 'Mehr',
         rename: 'Umbenennen',
         fileList: 'Dateien',
+        allFiles: 'Alle Dateien anzeigen',
         notShown: 'Diese Art von Datei zeigt Lighttable nicht an.',
         empty: 'Hier wurde noch nichts hochgeladen.',
         report: (title) => `Inhalt von ${title}`,
@@ -187,8 +193,9 @@ export const de: Texts = {
         fileTooLarge: (name, max) => `„${name}“ ist zu groß; eine Datei hat höchstens ${max}.`,
         tooLarge: (max) => `Zusammen sind die Dateien zu groß; ein Artefakt hat höchstens ${max}.`,
         progress: (done, all) => `${done} von ${all}`,
-        replacedMeanwhile:
-            'Jemand hat dieses Artefakt inzwischen ersetzt. Schließe dieses Fenster und sieh dir zuerst die neue Fassung an.',
+        replacedMeanwhile: (number, name) =>
+            `Dieses Artefakt wurde inzwischen ersetzt: Aktuell ist Version ${number} von ${name}. Schließe dieses Fenster und sieh sie dir zuerst an.`,
+        twice: (name) => `„${name}“ kommt zweimal vor.`,
         hours24: '24 Stunden',
     },
 

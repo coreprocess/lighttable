@@ -6,13 +6,16 @@ use axum::{
         FromRequest, FromRequestParts, Path, Query, Request,
         rejection::{JsonRejection, QueryRejection},
     },
-    http::{StatusCode, request::Parts},
+    http::{HeaderValue, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
 use lighttable_core::{Error, Timestamp, directory::DirectoryError};
 use lighttable_store::StoreError;
 use serde::Serialize;
 use utoipa::ToSchema;
+
+/// In seconds.
+const RETRY_AFTER: &str = "5";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -47,6 +50,18 @@ pub struct ErrorDetail {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ErrorBody {
     pub error: ErrorDetail,
+}
+
+impl ErrorBody {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            error: ErrorDetail {
+                kind,
+                message: message.into(),
+                ended_at: None,
+            },
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -156,7 +171,12 @@ impl IntoResponse for ApiError {
                 ended_at: self.ended_at,
             },
         };
-        (status, Json(body)).into_response()
+        let mut response = (status, Json(body)).into_response();
+        if status == StatusCode::SERVICE_UNAVAILABLE {
+            let headers = response.headers_mut();
+            headers.insert(header::RETRY_AFTER, HeaderValue::from_static(RETRY_AFTER));
+        }
+        response
     }
 }
 

@@ -9,15 +9,19 @@ type Props = { text: string; label: string; icon?: ButtonProps['icon']; appearan
 
 export function CopyButton({ text, label, icon, appearance }: Props) {
     const { texts } = useWords();
-    const [isCopied, setIsCopied] = useState(false);
+    const [outcome, setOutcome] = useState<'copied' | 'notCopied'>();
     const copy = async () => {
-        await navigator.clipboard.writeText(text);
-        setIsCopied(true);
-        setTimeout(() => setIsCopied(false), CONFIRMED_MS);
+        // browsers ask people whether a page may do this
+        const done = navigator.clipboard.writeText(text).then(
+            () => 'copied' as const,
+            () => 'notCopied' as const
+        );
+        setOutcome(await done);
+        setTimeout(() => setOutcome(undefined), CONFIRMED_MS);
     };
     return (
-        <Button appearance={appearance} icon={isCopied ? <CheckmarkRegular /> : icon} onClick={copy}>
-            <span aria-live="polite">{isCopied ? texts.common.copied : label}</span>
+        <Button appearance={appearance} icon={outcome === 'copied' ? <CheckmarkRegular /> : icon} onClick={copy}>
+            <span aria-live="polite">{outcome === undefined ? label : texts.common[outcome]}</span>
         </Button>
     );
 }

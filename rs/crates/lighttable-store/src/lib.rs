@@ -12,9 +12,12 @@ use object_store::{
 };
 use sha2::{Digest, Sha256};
 
-/// Files are written and read in pieces of this size.
+/// Files are written in pieces of this size.
 const PIECE_BYTES: usize = 8 * 1024 * 1024;
-const PIECE: u64 = PIECE_BYTES as u64;
+/// Files are read in smaller ones: every reader has one in memory, however slow it is.
+const READ_BYTES: usize = 1024 * 1024;
+/// Whoever sends nothing for this long has gone away.
+const SILENCE: Duration = Duration::from_secs(60);
 /// Pieces of one upload that are on their way at the same time.
 const PIECES_AT_ONCE: usize = 4;
 /// For one piece, not for a whole file.
@@ -94,8 +97,11 @@ impl Store {
         let mut piece = BytesMut::new();
         let mut upload: Option<WriteMultipart> = None;
         loop {
-            let next = body.next().await.transpose();
-            let next = next.map_err(|error| PutError::Interrupted(error.to_string()));
+            let next = match tokio::time::timeout(SILENCE, body.next()).await {
+                Ok(next) => next.transpose().map_err(|error| error.to_string()),
+                Err(_) => Err("nothing came any more".to_owned()),
+            };
+            let next = next.map_err(PutError::Interrupted);
             let bytes = match next {
                 Ok(None) => break,
                 Ok(Some(bytes)) if size + bytes.len() as u64 <= max => bytes,
@@ -153,11 +159,15 @@ impl Store {
         let objects = Arc::clone(&self.objects);
         let key = key(id);
         let end = range.end;
-        let pieces = stream::iter((range.start..end).step_by(PIECE_BYTES));
+        let pieces = stream::iter((range.start..end).step_by(READ_BYTES));
         pieces
             .map(move |start| {
                 let (objects, key) = (Arc::clone(&objects), key.clone());
-                async move { objects.get_range(&key, start..end.min(start + PIECE)).await }
+                async move {
+                    objects
+                        .get_range(&key, start..end.min(start + READ_BYTES as u64))
+                        .await
+                }
             })
             .buffered(1)
             .map_err(StoreError::from)
