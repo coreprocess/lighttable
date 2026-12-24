@@ -300,7 +300,7 @@ async fn the_api_takes_tokens_of_members_and_of_its_service() {
     assert_eq!(me(|_| {}).await.expect(200)["is_admin"], false);
     let admin = me(|claims| claims["roles"] = json!(["Lighttable.Admin"])).await;
     assert_eq!(admin.expect(200)["is_admin"], true);
-    let refusals: [(Change, u16); 7] = [
+    let refusals: [(Change, u16); 8] = [
         (|claims| claims["acct"] = json!(1), 403),
         (|claims| claims["acct"] = Value::Null, 403),
         (|claims| claims["scp"] = Value::Null, 401),
@@ -308,6 +308,8 @@ async fn the_api_takes_tokens_of_members_and_of_its_service() {
         (|claims| claims["tid"] = json!("another tenant"), 401),
         (|claims| claims["iss"] = json!("https://example.com"), 401),
         (|claims| claims["exp"] = json!(1), 401),
+        // not valid yet, but as text
+        (|claims| claims["nbf"] = json!("9999999999"), 401),
     ];
     for (number, (change, status)) in refusals.into_iter().enumerate() {
         assert_eq!(me(change).await.status.as_u16(), status, "{number}");
