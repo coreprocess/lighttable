@@ -308,6 +308,30 @@ impl Facts {
         })
     }
 
+    /// How many can open it beside these editors: people with an account, groups, the organisation, and crews with a
+    /// right of their own or a pass that can work. Who is in a group is not looked up: a pass counts that would work
+    /// for a member of all of them.
+    pub fn others(&self) -> u32 {
+        let others = self.grants.iter().filter(|grant| {
+            let is_there = !matches!(&grant.to, Recipient::Person(id) if self.gone.contains(id));
+            is_there && !(grant.right == Right::Edit && matches!(grant.to, Recipient::Person(_)))
+        });
+        let has_own = |crew_id: &str| {
+            let mut own = self.grants.iter();
+            own.any(|grant| matches!(&grant.to, Recipient::Crew(id) if id == crew_id))
+        };
+        let crews: HashSet<&String> = self.passes.iter().map(|pass| &pass.crew_id).collect();
+        let reached = crews.into_iter().filter(|id| {
+            let crew = Holder::Crew((*id).clone());
+            let mut members = Members::default();
+            for person in self.people_behind(&crew) {
+                members.insert(&person, true, self.groups());
+            }
+            !has_own(id) && self.right_of(&crew, &members).is_some()
+        });
+        u32::try_from(others.count() + reached.count()).unwrap_or(u32::MAX)
+    }
+
     pub fn has_editor(&self) -> bool {
         self.editors().next().is_some()
     }

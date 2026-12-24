@@ -1,9 +1,17 @@
 //! Uploads and versions.
 
 use lighttable_core::Error;
-use lighttable_db::uploads::Stored;
+use lighttable_db::uploads::{Expected, Stored, digest_of};
 
 use crate::common::{Bench, LIMITS, person};
+
+const fn counts(files: u32, bytes: Option<u64>) -> Expected<'static> {
+    Expected {
+        files: Some(files),
+        bytes,
+        digest: None,
+    }
+}
 
 #[tokio::test]
 async fn a_version_is_seen_only_when_it_is_complete() {
@@ -19,9 +27,12 @@ async fn a_version_is_seen_only_when_it_is_complete() {
     assert!(bench.read(&id).await.current.is_none());
 
     let asking = bench.asking(&ada);
-    let wrong = bench.db().complete(asking, &link, Some(3), None).await;
+    let wrong = bench.db().complete(asking, &link, counts(3, None)).await;
     assert!(matches!(wrong, Err(Error::Conflict(_))));
-    let right = bench.db().complete(asking, &link, Some(2), Some(25)).await;
+    let right = bench
+        .db()
+        .complete(asking, &link, counts(2, Some(25)))
+        .await;
     assert_eq!(right.expect("complete").number, 1);
     assert_eq!(bench.complete(&link).await.expect("again").number, 1);
     let late = bench.put(&link, "late.txt", 1).await;
@@ -142,4 +153,37 @@ async fn old_versions_come_back_as_new_ones() {
         4,
         "numbers never return"
     );
+}
+
+#[tokio::test]
+async fn what_somebody_else_sent_through_the_link_is_not_completed() {
+    let bench = Bench::new().await;
+    let (db, ada) = (bench.db(), person("ada"));
+    let id = bench.create(&ada, "Report").await;
+    let link = bench.upload_link(&ada, &id, false).await;
+    assert!(!link.keeps_files);
+    bench.put(&link, "a.txt", 1).await.expect("stored");
+    bench.put(&link, "b.txt", 2).await.expect("stored");
+    let digest = async || {
+        let files = db.files_of_version(&link.version_id).await;
+        digest_of(&files.expect("files"))
+    };
+    let compared = digest().await;
+    // as many files as before
+    let removed = db.remove_file(bench.asking(&ada), &link, "b.txt").await;
+    removed.expect("removed");
+    bench.put(&link, "c.txt", 2).await.expect("stored");
+    let complete = async |digest: &str| {
+        let expected = Expected {
+            digest: Some(digest),
+            ..counts(2, Some(3))
+        };
+        db.complete(bench.asking(&ada), &link, expected).await
+    };
+    let mixed = complete(&compared).await;
+    assert!(matches!(mixed, Err(Error::Conflict(_))), "{mixed:?}");
+    assert!(bench.read(&id).await.current.is_none());
+    let done = complete(&digest().await).await;
+    assert_eq!(done.expect("complete").number, 1);
+    assert!(bench.upload_link(&ada, &id, true).await.keeps_files);
 }

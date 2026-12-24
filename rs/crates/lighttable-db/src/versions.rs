@@ -53,16 +53,18 @@ pub(crate) async fn draft(
     asking: Asking<'_>,
     artifact_id: &str,
     based_on: Option<i32>,
+    keeps_files: bool,
 ) -> Result<String> {
     let id = new_id(Kind::Version);
     let holder = &asking.actor.holder;
     sqlx::query(
-        "insert into versions (id, artifact_id, based_on, author_kind, author_id, author_name)
-         values ($1, $2, $3, $4, $5, $6)",
+        "insert into versions (id, artifact_id, based_on, keeps_files, author_kind, author_id, author_name)
+         values ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(&id)
     .bind(artifact_id)
     .bind(based_on)
+    .bind(keeps_files)
     .bind(holder.kind())
     .bind(holder.id())
     .bind(&asking.actor.name)
@@ -194,7 +196,7 @@ impl Db {
         if current == Some(number) {
             return Err(Error::conflict("This is the current version already."));
         }
-        let version = draft(&mut tx, asking, id, current).await?;
+        let version = draft(&mut tx, asking, id, current, false).await?;
         copy_files(&mut tx, id, number, &version).await?;
         let new = publish(&mut tx, &artifact, &version).await?;
         commit(tx).await?;

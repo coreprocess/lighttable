@@ -140,6 +140,31 @@ async fn other_terms_change_no_end_that_is_set() {
 }
 
 #[tokio::test]
+async fn a_link_to_an_old_version_ends_with_it() {
+    let bench = Bench::new().await;
+    let ada = person("ada");
+    let id = bench.artifact(&ada, "Report").await;
+    let link = bench.upload_link(&ada, &id, true).await;
+    bench.complete(&link).await.expect("complete");
+    bench
+        .sql(
+            "update versions set ends_at = now() + interval '5 minutes' where artifact_id = $1 and number = 1",
+            &id,
+        )
+        .await;
+    let old = bench.db().read_link(bench.asking(&ada), &id, Some(1)).await;
+    assert!(old.expect("a link").expires_at <= Timestamp::now() + HOUR / 12);
+    bench
+        .sql(
+            "update versions set ends_at = now() - interval '1 minute' where artifact_id = $1 and number = 1",
+            &id,
+        )
+        .await;
+    let over = bench.db().read_link(bench.asking(&ada), &id, Some(1)).await;
+    assert!(matches!(over.err(), Some(Error::NotFound(_))));
+}
+
+#[tokio::test]
 async fn uploads_nobody_completes_disappear() {
     let bench = Bench::new().await;
     let ada = person("ada");

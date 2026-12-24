@@ -41,6 +41,7 @@ async fn a_program_uploads_and_reads() {
         ["data/Über uns.txt", "index.html"]
     );
     assert_eq!(so_far["limits"]["file_bytes"], 1_000_000);
+    assert_eq!(so_far["keep_files"], false);
     let nothing = server
         .get(&ada, &format!("/v1/artifacts/{id}"))
         .await
@@ -53,7 +54,9 @@ async fn a_program_uploads_and_reads() {
 
     let wrong = server.complete(&link, json!({"files": 3})).await;
     assert_eq!(wrong.refused(409).0, "conflict_error");
-    let says = json!({"files": 2, "bytes": 15});
+    let other = json!({"files": 2, "digest": "0".repeat(64)});
+    server.complete(&link, other).await.refused(409);
+    let says = json!({"files": 2, "bytes": 15, "digest": so_far["digest"]});
     // another pod answers the repetition
     let done = server.complete(&link, says.clone()).await.expect(200);
     let again = server.another().complete(&link, says).await.expect(200);
@@ -78,7 +81,7 @@ async fn a_program_uploads_and_reads() {
         (&json!("Report"), &json!(1))
     );
     assert_eq!(manifest["start_path"], "index.html");
-    assert!(manifest.get("limits").is_none());
+    assert!(manifest.get("limits").is_none() && manifest.get("digest").is_none());
     let file = format!("{link}/files/data/%C3%9Cber%20uns.txt");
     let whole = server.fetch(&file, &[]).await;
     assert_eq!(whole.bytes, b"Hello");

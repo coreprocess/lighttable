@@ -290,6 +290,12 @@ async fn admins_see_how_many_can_open_it() {
     let back = bench.db().note_principal(&who, "Bob", None);
     back.await.expect("noted");
     assert_eq!(others().await, 6);
+    // he can open it only as one of the organisation now, and what he gave goes on; then it ends as well
+    for (from, left) in [(who, 5), (Recipient::Organisation, 3)] {
+        let taken = bench.db().unshare(bench.asking(&ada), &id, &from).await;
+        taken.expect("taken away");
+        assert_eq!(others().await, left);
+    }
 }
 
 #[tokio::test]
@@ -310,4 +316,69 @@ async fn of_two_editors_who_leave_at_once_one_stays() {
         assert!(left.0.is_ok() != left.1.is_ok(), "{left:?}");
         assert!(bench.read(&id).await.facts.has_editor());
     }
+}
+
+#[tokio::test]
+async fn whoever_comes_back_counts_again() {
+    let bench = Bench::new().await;
+    let (ada, bob) = (person("ada"), person("bob"));
+    let db = bench.db();
+    let id = bench.artifact(&bob, "Plan").await;
+    db.set_checked("bob", None).await.expect("noted");
+    assert!(!bench.read(&id).await.facts.has_editor());
+    // chosen from the directory, so he has an account: he stays the one who looks after it
+    let lowered = bench.share(&bob, &id, to_person("bob"), Right::Read).await;
+    assert!(matches!(lowered, Err(Error::Conflict(_))), "{lowered:?}");
+    let shared = bench.share(&bob, &id, to_person("bob"), Right::Edit).await;
+    shared.expect("shared");
+    assert!(bench.read(&id).await.facts.has_editor());
+    db.set_checked("bob", None).await.expect("noted");
+    db.note_return("bob").await.expect("noted");
+    assert!(bench.read(&id).await.facts.has_editor());
+
+    // somebody who only gave something to a crew is looked up as well
+    let group = Recipient::Group("team".to_owned());
+    let id = bench.artifact(&ada, "Report").await;
+    bench
+        .share(&ada, &id, group, Right::Read)
+        .await
+        .expect("shared");
+    let to = Receiver {
+        id: "one",
+        name: "one",
+    };
+    let shared = bench.share(&ada, &id, to_person("eve"), Right::Read).await;
+    shared.expect("shared");
+    let eve = person("eve");
+    let passed = db.pass(bench.asking(&eve), &id, &to, Right::Read).await;
+    passed.expect("passed");
+    let taken = db.unshare(bench.asking(&ada), &id, &to_person("eve")).await;
+    taken.expect("taken away");
+    let asked = db.claim_people_to_check(Duration::ZERO, 50).await;
+    assert!(asked.expect("a list").contains(&"eve".to_owned()));
+}
+
+#[tokio::test]
+async fn admins_do_not_take_what_others_may_edit() {
+    let bench = Bench::new().await;
+    let bob = person("bob");
+    let db = bench.db();
+    let to = |id: &str| DirectoryPerson {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        mail: None,
+        is_guest: false,
+    };
+    let private = bench.artifact(&crew("one", None), "Private").await;
+    let taken = db.transfer("eve", &private, &to("eve")).await;
+    assert!(matches!(taken, Err(Error::Conflict(_))), "{taken:?}");
+
+    let id = bench.artifact(&bob, "Plan").await;
+    let group = Recipient::Group("team".to_owned());
+    let shared = bench.share(&bob, &id, group.clone(), Right::Edit).await;
+    shared.expect("shared");
+    db.set_checked("bob", None).await.expect("noted");
+    let taken = db.transfer("eve", &id, &to("eve")).await;
+    assert!(matches!(taken, Err(Error::Conflict(_))), "{taken:?}");
+    db.transfer("eve", &id, &to("ada")).await.expect("handed");
 }

@@ -118,8 +118,13 @@ async fn look(
     needed: Right,
     is_enough: bool,
 ) -> ApiResult<Opened> {
-    let artifact = state.db.artifact(id).await?;
+    let mut artifact = state.db.artifact(id).await?;
     let holder = &caller.actor.holder;
+    if let Holder::Person(person_id) = holder
+        && artifact.facts.gone.remove(person_id)
+    {
+        state.db.note_return(person_id).await?;
+    }
     let is_member = caller.is_member;
     let members = members(state, &artifact.facts, holder, is_member, needed, is_enough).await?;
     let right = artifact.facts.right_of(holder, &members);

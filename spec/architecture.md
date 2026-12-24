@@ -62,7 +62,8 @@ A **link** is a random token whose hash is in the database, with the artifact, t
 all files of a folder. For both, the right is checked on every request.
 
 **Uploads** stream through a pod into the store in pieces, with the checksum made on the way. A pod takes 16 at a time;
-others wait for their turn. Completing compares the number and size of the files with what the program says it sent.
+others wait for their turn, and get `503` with `Retry-After` when it does not come; the web app then sends the file again.
+Completing compares the number and size of the files with what the program says it sent.
 
 **Replacing** names the version it is based on. When another one became current meanwhile, completing is refused, and the
 answer says so; nothing is overwritten unseen.
@@ -76,7 +77,8 @@ A report is HTML that an agent wrote after reading anything at all. So it is tre
 - The policy allows files below `/content/<token>/files/` and what is written into the page. No other host, no form.
 - The policy of the web app allows frames only from itself, so the frame cannot be led to another host.
 - A small script that Lighttable puts first (`hook.js`) reports clicks on links that lead out. The web app shows the target
-  and opens it when the person agrees, and it saves a file of the artifact only right after a click. The script is a convenience; the isolation does not depend on it, except for the
+  and opens it when the person agrees. It saves a file of the artifact only right after a click, and asks when that click
+  may have been one in the web app. The script is a convenience; the isolation does not depend on it, except for the
   removal of WebRTC, which no policy covers. So scripts run only in HTML that has a place for it: not in XML or SVG.
 - `Sec-Fetch-Dest` tells whether an answer goes into a frame. A page that would fill a tab is saved instead, and so is one
   for which the browser says nothing.

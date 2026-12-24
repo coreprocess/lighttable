@@ -40,15 +40,17 @@ An upload link fills one new version. Nobody sees it before it is complete.
 |---|---|
 | `PUT <link>/files/<path>` | `201` with `path`, `size`, `media_type` and `sha256`; a second `PUT` replaces the file |
 | `DELETE <link>/files/<path>` | `204`, also when there is no such file |
-| `GET <link>/manifest.json` | what was uploaded so far, plus `limits`: `file_bytes`, `artifact_bytes`, `files` |
+| `GET <link>/manifest.json` | what was uploaded so far, plus `keep_files`, `digest`, and `limits`: `file_bytes`, `artifact_bytes`, `files` |
 | `POST <link>/complete` | `200` with `id`, `title`, `version`, `address`, `files` (count) and `bytes` |
 
 The body of `PUT` is the file as it is, so `curl -fsS -T report.pdf <link>/files/` works: curl appends the name.
 
 `complete` takes JSON with `files` and `bytes`: how many files the new version holds and their size together. A link can
-begin with the files of the version before; they count, too, and the manifest lists them. Both may be left out. If they do
-not match what is there, the answer is `409` and nothing changes. A second `complete` gets the same answer as the first.
-After it, `PUT` and `DELETE` are answered with `409`.
+begin with the files of the version before; they count, too, the manifest lists them and says `keep_files: true`. A third
+field, `digest`, is the one of the manifest: it stands for the paths and checksums listed there. A program that compared
+the manifest with its own files passes it on, so that nothing another program sends through the same link in between gets
+into the version. Each field may be left out. If one does not match what is there, the answer is `409` and nothing
+changes. A second `complete` gets the same answer as the first. After it, `PUT` and `DELETE` are answered with `409`.
 
 Whoever hands out a link to replace files says which version they worked from. If another one is current when the upload
 is completed, the answer is `409` and names it.

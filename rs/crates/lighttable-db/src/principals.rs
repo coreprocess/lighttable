@@ -46,6 +46,16 @@ impl Db {
         note(&self.pool, who.kind(), who.id(), name, mail).await
     }
 
+    /// Somebody who was taken for gone is there after all.
+    pub async fn note_return(&self, person_id: &str) -> Result<()> {
+        sqlx::query("update principals set gone_since = null where kind = 'person' and id = $1")
+            .bind(person_id)
+            .execute(&self.pool)
+            .await
+            .map_err(Error::internal)?;
+        Ok(())
+    }
+
     pub async fn principal_name(&self, who: &Recipient) -> Result<Option<String>> {
         sqlx::query_scalar("select name from principals where kind = $1 and id = $2")
             .bind(who.kind())
@@ -55,7 +65,7 @@ impl Db {
             .map_err(Error::internal)
     }
 
-    /// People something is shared with whom nobody looked up for `age`. Asking claims them, so that several pods do
+    /// People something is shared with, or who gave something to a crew, whom nobody looked up for `age`. Asking claims them, so that several pods do
     /// not look up the same ones; who is not found out about is asked for again after an hour.
     pub async fn claim_people_to_check(&self, age: Duration, limit: i64) -> Result<Vec<String>> {
         let before: OffsetDateTime = (Timestamp::now() - age).into();
@@ -63,7 +73,8 @@ impl Db {
             "update principals set checked_at = $3 where kind = 'person' and id in (
                  select p.id from principals p
                  where p.kind = 'person' and p.checked_at < $1
-                   and exists (select from grants g where g.kind = 'person' and g.recipient_id = p.id)
+                   and (exists (select from grants g where g.kind = 'person' and g.recipient_id = p.id)
+                     or exists (select from passes s where s.from_kind = 'person' and s.from_id = p.id))
                  order by p.checked_at limit $2 for update skip locked)
              returning id",
         )

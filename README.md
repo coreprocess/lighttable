@@ -24,7 +24,7 @@ Files are kept in Azure Blob Storage, everything else in PostgreSQL. People sign
 
 **What a report may do.** A page is shown in a frame that has no access to Lighttable, to the person's sign-in or to the network. It can load the files of its own artifact and nothing else. A link that leads out shows its target first and asks. So a report brings everything it needs: name its first page `index.html` and load the rest by relative paths.
 
-**Admins** (app role `Lighttable.Admin`) see title, size, recipients and end of all artifacts, not their contents. They can hand an artifact to another person, delete it, and change the terms. Only an artifact that nobody with an account may edit any more can they take over themselves.
+**Admins** (app role `Lighttable.Admin`) see title, size, recipients and end of all artifacts, not their contents. They can hand an artifact to another person, delete it, and change the terms. They can take over an artifact themselves only when people could open it and no person with an account and no group may edit it any more.
 
 ## Setup
 

@@ -349,9 +349,11 @@ fn first_place(head: &[u8]) -> Option<usize> {
             .count();
         let rest = &head[at..];
         let end = if rest.starts_with(b"<!--") {
-            let ends = [&b"-->"[..], b"--!>"].map(|mark| {
-                let found = rest.windows(mark.len()).position(|end| end == mark);
-                found.map(|at| at + mark.len())
+            // `<!-->` is a whole comment, `<!--!>` only the start of one
+            let ends = [(2, &b"-->"[..]), (4, b"--!>")].map(|(from, mark)| {
+                let mut places = rest[from..].windows(mark.len());
+                let found = places.position(|end| end == mark);
+                found.map(|at| from + at + mark.len())
             });
             ends.into_iter().flatten().min()
         } else if rest.starts_with(b"<?") {
@@ -470,6 +472,14 @@ mod tests {
             "|<!-- a --!><script></script>--><!DOCTYPE html>",
             "browsers end the comment there"
         );
+        for start in ["<!--!>", "<!---!>"] {
+            let page = format!("{start}<!DOCTYPE html><p> --><script></script>");
+            assert_eq!(placed(&page), format!("|{page}"), "still in the comment");
+        }
+        for comment in ["<!-->", "<!--->", "<!----!>"] {
+            let page = format!("{comment}<!DOCTYPE html>x");
+            assert_eq!(placed(&page), format!("{comment}<!DOCTYPE html>|x"));
+        }
         assert_eq!(first_place(&[0xFF, 0xFE, b'<', 0]), None);
         assert_eq!(first_place(b"<!-- never ends"), None);
     }

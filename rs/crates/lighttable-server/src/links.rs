@@ -14,7 +14,7 @@ use lighttable_core::{Error, Timestamp, artifact::File, path, terms::Limits};
 use lighttable_db::{
     links::{Direction, Link},
     sweep::UPLOAD_TIMEOUT,
-    uploads::Stored,
+    uploads::{Expected, Stored, digest_of},
 };
 use lighttable_store::PutError;
 use serde::{Deserialize, Serialize};
@@ -94,8 +94,18 @@ struct Manifest {
     /// The end of the link.
     expires_at: Timestamp,
     files: Vec<File>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    limits: Option<Limits>,
+    #[serde(flatten)]
+    upload: Option<UploadManifest>,
+}
+
+/// What only the manifest of an upload link says.
+#[derive(Serialize)]
+struct UploadManifest {
+    /// Whether the version began with the files of the one before.
+    keep_files: bool,
+    /// Stands for these files; `complete` compares it.
+    digest: String,
+    limits: Limits,
 }
 
 async fn manifest(
@@ -110,13 +120,18 @@ async fn manifest(
     if is_read {
         note("read", &link.artifact_id, &link.issuer);
     }
+    let upload = (!is_read).then(|| UploadManifest {
+        keep_files: link.keeps_files,
+        digest: digest_of(&files),
+        limits: state.config.limits,
+    });
     Ok(Json(Manifest {
         title: opened.artifact.title,
         version: link.number.filter(|_| is_read),
         start_path,
         expires_at: link.expires_at,
         files,
-        limits: (!is_read).then_some(state.config.limits),
+        upload,
         id: link.artifact_id,
     }))
 }
@@ -232,6 +247,7 @@ async fn remove(
 struct Announced {
     files: Option<u32>,
     bytes: Option<u64>,
+    digest: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -249,7 +265,8 @@ async fn complete(
     Ids(token): Ids<String>,
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult<Json<Completed>> {
-    let wrong = || ApiError::invalid("The body is JSON with 'files' and 'bytes', or empty.");
+    let wrong =
+        || ApiError::invalid("The body is JSON with 'files', 'bytes' and 'digest', or empty.");
     let body = body.map_err(|_| wrong())?;
     let announced: Announced = if body.is_empty() {
         Announced::default()
@@ -258,8 +275,12 @@ async fn complete(
     };
     let Used { link, opened } = used(&state, &token, Some(Direction::Upload)).await?;
     let asking = opened.asking(&link.issuer);
-    let Announced { files, bytes } = announced;
-    let done = state.db.complete(asking, &link, files, bytes).await?;
+    let expected = Expected {
+        files: announced.files,
+        bytes: announced.bytes,
+        digest: announced.digest.as_deref(),
+    };
+    let done = state.db.complete(asking, &link, expected).await?;
     if done.is_new {
         note("replace", &link.artifact_id, &link.issuer);
     }

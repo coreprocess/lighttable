@@ -15,7 +15,7 @@ import { FormDialog } from '../ui/FormDialog.tsx';
 import { useLayoutStyles } from '../ui/useLayoutStyles.ts';
 import { ShareRow } from './ShareRow.tsx';
 import { SidePanel } from './SidePanel.tsx';
-import { isLastEditor, recipientId, toRecipient } from './sharing.ts';
+import { includes, isLastEditor, recipientId, toRecipient } from './sharing.ts';
 
 const useStyles = makeStyles({
     list: { margin: 0, padding: 0, listStyleType: 'none' },
@@ -58,14 +58,17 @@ export function SharePanel({ artifact, onClose }: { artifact: ArtifactDetails; o
     const everyone = grants.find(({ kind }) => kind === 'organisation');
     const people = grants.filter(({ kind }) => kind === 'person' || kind === 'group');
     const crews = grants.filter(({ kind }) => kind === 'crew');
-    const givers = (crewId: string) => {
-        const names = passes.filter(({ crew_id }) => crew_id === crewId).map(({ from_name }) => from_name);
+    const givers = (crewId: string, right: Right) => {
+        const given = passes.filter((pass) => pass.crew_id === crewId && includes(right, pass.right));
+        const names = given.map(({ from_name }) => from_name);
         return names.length === 0 ? undefined : share.through(formats.names(names));
     };
-    // crews that have it only through others: one row each, with the stronger right
+    // crews that have it, or more of it, only through others: one row each, with the stronger right
     const reached = new Map<string, Pass>();
     for (const pass of passes) {
-        const isListed = crews.some((grant) => recipientId(grant) === pass.crew_id);
+        const isListed = crews.some(
+            (grant) => recipientId(grant) === pass.crew_id && includes(grant.right, pass.right)
+        );
         if (!isListed && reached.get(pass.crew_id)?.right !== 'edit') {
             reached.set(pass.crew_id, pass);
         }
@@ -110,7 +113,7 @@ export function SharePanel({ artifact, onClose }: { artifact: ArtifactDetails; o
             name={grant.name}
             detail={[
                 creator.kind === 'crew' && creator.id === recipientId(grant) ? share.created : undefined,
-                givers(recipientId(grant)),
+                givers(recipientId(grant), grant.right),
             ]
                 .filter((part) => part !== undefined)
                 .join(' · ')}
@@ -166,10 +169,10 @@ export function SharePanel({ artifact, onClose }: { artifact: ArtifactDetails; o
                     {crews.map(crewRow)}
                     {[...reached.values()].map(({ crew_id, crew_name, right }) => (
                         <ShareRow
-                            key={crew_id}
+                            key={`through others: ${crew_id}`}
                             picture={crewPicture}
                             name={crew_name}
-                            detail={givers(crew_id)}
+                            detail={givers(crew_id, right)}
                             right={right}
                             isDisabled={change.isPending}
                             onRemove={() => change.mutate({ to: { kind: 'crew', id: crew_id } })}

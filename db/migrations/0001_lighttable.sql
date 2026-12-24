@@ -38,6 +38,8 @@ create table versions (
     number integer,
     -- the version it was made from; it can become the current one only while that still is
     based_on integer,
+    -- whether it began with the files of that version
+    keeps_files boolean not null default false,
     author_kind text not null check (author_kind in ('person', 'crew')),
     author_id text not null,
     author_name text not null,

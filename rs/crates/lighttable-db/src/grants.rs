@@ -25,11 +25,15 @@ impl Db {
             ));
         }
         let mut tx = self.begin().await?;
-        let artifact = locked(&mut tx, id).await?;
+        let mut artifact = locked(&mut tx, id).await?;
         artifact.check(asking, Right::Edit)?;
         if grant.to != Recipient::Organisation {
             let mail = grant.mail.as_deref();
             principals::note(&mut *tx, grant.to.kind(), grant.to.id(), &grant.name, mail).await?;
+        }
+        if let Recipient::Person(person_id) = &grant.to {
+            // whoever is chosen from the directory has an account
+            artifact.facts.gone.remove(person_id);
         }
         set_grant(&mut *tx, id, &grant.to, grant.right).await?;
         let mut facts = artifact.facts.clone();

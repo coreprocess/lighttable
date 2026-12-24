@@ -223,6 +223,12 @@ export const de: Texts = {
         open: 'Seite öffnen',
     },
 
+    saveFile: {
+        title: 'Datei speichern?',
+        text: (name) => `Der Bericht möchte „${name}“ auf deinem Gerät speichern.`,
+        save: 'Datei speichern',
+    },
+
     noAccess: {
         title: 'Du hast hier keinen Zugriff',
         ask: (count) =>

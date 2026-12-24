@@ -39,8 +39,9 @@ export function NewArtifactDialog({ onDone, onClose }: Props) {
             // a second try fills the artifact that the first one created, unless something about it was changed
             const key = [attempt, hours, title].join(' ');
             const body = { title, keep_hours: hours === '' ? undefined : Number(hours), key };
-            const { id } = await answer(api.POST('/v1/artifacts', { body, signal }));
-            await upload({ id, selection, signal, onProgress });
+            const { id, current } = await answer(api.POST('/v1/artifacts', { body, signal }));
+            // the first try may have got through without its answer
+            await upload({ id, basedOn: current?.number, selection, signal, onProgress });
             return id;
         });
     };

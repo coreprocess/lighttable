@@ -221,6 +221,12 @@ export const en = {
         open: 'Open the page',
     },
 
+    saveFile: {
+        title: 'Save a file?',
+        text: (name: string): string => `The report wants to save “${name}” on your device.`,
+        save: 'Save the file',
+    },
+
     noAccess: {
         title: 'You have no access here',
         ask: (count: number): string =>

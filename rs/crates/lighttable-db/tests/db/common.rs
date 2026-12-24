@@ -11,7 +11,7 @@ use lighttable_db::{
     artifacts::New,
     links::Link,
     testing::TestDb,
-    uploads::{Completed, Stored},
+    uploads::{Completed, Expected, Stored},
 };
 
 pub const LIMITS: Limits = Limits {
@@ -121,7 +121,7 @@ impl Bench {
 
     pub async fn complete(&self, link: &Link) -> Result<Completed> {
         let asking = self.asking(&link.issuer);
-        self.db().complete(asking, link, None, None).await
+        self.db().complete(asking, link, Expected::default()).await
     }
 
     /// Replaces an artifact by one file.

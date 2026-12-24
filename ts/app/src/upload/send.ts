@@ -8,6 +8,9 @@ import { totalBytes } from './chosenFiles.ts';
 
 /** So many files are on their way at the same time. */
 const PARALLEL = 4;
+/** How often a file is sent before the upload fails, and how long it waits in between unless the server says so. */
+const TRIES = 5;
+const PAUSE_SECONDS = 2;
 
 type OnProgress = (sentBytes: number) => void;
 
@@ -19,8 +22,18 @@ function bodyOf(request: XMLHttpRequest): unknown {
     }
 }
 
+/** The server has no room for the file now, or hung up on it, as it does when it answers before it read the file. */
+class SendAgain extends Error {
+    readonly seconds: number;
+
+    constructor(cause: Error, seconds = PAUSE_SECONDS) {
+        super(cause.message, { cause });
+        this.seconds = seconds;
+    }
+}
+
 /** One file; `fetch` cannot say how much of it has been sent. */
-function put(address: string, file: File, signal: AbortSignal, onProgress: OnProgress): Promise<void> {
+function putOnce(address: string, file: File, signal: AbortSignal, onProgress: OnProgress): Promise<void> {
     return new Promise((resolve, reject) => {
         const request = new XMLHttpRequest();
         const stop = () => request.abort();
@@ -29,11 +42,17 @@ function put(address: string, file: File, signal: AbortSignal, onProgress: OnPro
             if (request.status >= 200 && request.status < 300) {
                 onProgress(file.size);
                 resolve();
-            } else {
-                reject(toApiError(request.status, bodyOf(request)));
+                return;
             }
+            const error = toApiError(request.status, bodyOf(request));
+            if (request.status !== 503) {
+                reject(error);
+                return;
+            }
+            const seconds = Number(request.getResponseHeader('Retry-After') ?? Number.NaN);
+            reject(new SendAgain(error, Number.isFinite(seconds) ? seconds : undefined));
         };
-        request.onerror = () => reject(new UnreachableError(undefined));
+        request.onerror = () => reject(new SendAgain(new UnreachableError(undefined)));
         request.onabort = () => reject(signal.reason);
         request.onloadend = () => signal.removeEventListener('abort', stop);
         request.open('PUT', address);
@@ -45,6 +64,38 @@ function put(address: string, file: File, signal: AbortSignal, onProgress: OnPro
         }
         request.send(file);
     });
+}
+
+function pause(seconds: number, signal: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+        signal.throwIfAborted();
+        const stop = () => {
+            clearTimeout(timer);
+            reject(signal.reason);
+        };
+        const timer = setTimeout(() => {
+            signal.removeEventListener('abort', stop);
+            resolve();
+        }, seconds * 1000);
+        signal.addEventListener('abort', stop, { once: true });
+    });
+}
+
+async function put(address: string, file: File, signal: AbortSignal, onProgress: OnProgress): Promise<void> {
+    for (let tries = 1; ; tries += 1) {
+        try {
+            return await putOnce(address, file, signal, onProgress);
+        } catch (error) {
+            if (!(error instanceof SendAgain)) {
+                throw error;
+            }
+            if (tries === TRIES) {
+                throw error.cause;
+            }
+            onProgress(0);
+            await pause(error.seconds, signal);
+        }
+    }
 }
 
 function encoded(path: string): string {

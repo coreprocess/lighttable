@@ -46,6 +46,8 @@ pub struct Link {
     pub version_id: String,
     /// Absent while the version is uploaded.
     pub number: Option<u32>,
+    /// Whether the version began with the files of the one before.
+    pub keeps_files: bool,
     pub direction: Direction,
     /// What its issuer has to have when it is used.
     pub needed: Right,
@@ -60,9 +62,13 @@ async fn insert(
     version_id: &str,
     direction: Direction,
     needed: Right,
+    version_end: Option<OffsetDateTime>,
 ) -> Result<(String, Timestamp)> {
     let token = random_token(SECRET_CHARS);
-    let expires_at = (Timestamp::now() + LINK_LIFETIME).min(artifact.row.expires_at.into());
+    let mut expires_at = (Timestamp::now() + LINK_LIFETIME).min(artifact.row.expires_at.into());
+    if let Some(end) = version_end {
+        expires_at = expires_at.min(end.into());
+    }
     let issuer = &asking.actor.holder;
     sqlx::query(
         "insert into links (hash, artifact_id, version_id, direction, needed, issuer_kind, issuer_id, issuer_name,
@@ -106,14 +112,17 @@ impl Db {
             Right::Edit
         };
         artifact.check(asking, needed)?;
-        let version: Option<String> =
-            sqlx::query_scalar("select id from versions where artifact_id = $1 and number = $2")
-                .bind(id)
-                .bind(i64::from(number))
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(Error::internal)?;
-        let version = version.ok_or_else(|| Error::not_found(format!("Version {number}")))?;
+        let version: Option<(String, Option<OffsetDateTime>)> = sqlx::query_as(
+            "select id, ends_at from versions
+             where artifact_id = $1 and number = $2 and (ends_at is null or ends_at > now())",
+        )
+        .bind(id)
+        .bind(i64::from(number))
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(Error::internal)?;
+        let (version, version_end) =
+            version.ok_or_else(|| Error::not_found(format!("Version {number}")))?;
         let (token, expires_at) = insert(
             &mut tx,
             asking,
@@ -121,6 +130,7 @@ impl Db {
             &version,
             Direction::Read,
             needed,
+            version_end,
         )
         .await?;
         commit(tx).await?;
@@ -156,13 +166,16 @@ impl Db {
             }
             _ => {}
         }
-        let version = draft(&mut tx, asking, id, current).await?;
-        if let (true, Some(current)) = (keep_files, current) {
-            copy_files(&mut tx, id, current, &version).await?;
+        let kept = current.filter(|_| keep_files);
+        let version = draft(&mut tx, asking, id, current, kept.is_some()).await?;
+        if let Some(kept) = kept {
+            copy_files(&mut tx, id, kept, &version).await?;
         }
         let (direction, needed) = (Direction::Upload, Right::Edit);
-        let (token, expires_at) =
-            insert(&mut tx, asking, &artifact, &version, direction, needed).await?;
+        let (token, expires_at) = insert(
+            &mut tx, asking, &artifact, &version, direction, needed, None,
+        )
+        .await?;
         commit(tx).await?;
         Ok(NewLink {
             token,
@@ -176,6 +189,7 @@ impl Db {
             String,
             String,
             Option<i32>,
+            bool,
             String,
             String,
             String,
@@ -184,8 +198,8 @@ impl Db {
             OffsetDateTime,
         );
         let row: Option<Row> = sqlx::query_as(
-            "select l.artifact_id, l.version_id, v.number, l.direction, l.needed, l.issuer_kind, l.issuer_id,
-                 l.issuer_name, l.expires_at
+            "select l.artifact_id, l.version_id, v.number, v.keeps_files, l.direction, l.needed, l.issuer_kind,
+                 l.issuer_id, l.issuer_name, l.expires_at
              from links l join versions v on v.id = l.version_id join artifacts a on a.id = l.artifact_id
              where l.hash = $1 and l.expires_at > now() and a.expires_at > now()",
         )
@@ -196,14 +210,25 @@ impl Db {
         let Some(row) = row else {
             return Ok(None);
         };
-        let (artifact_id, version_id, number, direction, needed, kind, issuer, name, expires_at) =
-            row;
+        let (
+            artifact_id,
+            version_id,
+            number,
+            keeps_files,
+            direction,
+            needed,
+            kind,
+            issuer,
+            name,
+            expires_at,
+        ) = row;
         let directions = [Direction::Read, Direction::Upload];
         let direction = directions.into_iter().find(|it| it.name() == direction);
         Ok(Some(Link {
             artifact_id,
             version_id,
             number: number.map(i32::unsigned_abs),
+            keeps_files,
             direction: known(direction)?,
             needed: known(Right::from_name(&needed))?,
             issuer: Actor {

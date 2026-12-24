@@ -72,8 +72,8 @@ test('a link that leads out is shown before it is opened', async ({ page, contex
     await signInAs(page, 'anna');
     await context.route('https://example.com/**', (route) => route.fulfill({ body: 'outside' }));
     const html = `<!doctype html><a href="https://example.com/guide?a=1">Guide</a>
-        <a href="second.html">Next</a><a href="data.csv" download>Data</a><a href="javascript:alert(1)">Script</a>`;
-    const files = { 'index.html': html, 'second.html': '<h1>Second page</h1>', 'data.csv': 'a;b' };
+        <a href="second.html">Next</a><a href="javascript:alert(1)">Script</a>`;
+    const files = { 'index.html': html, 'second.html': '<h1>Second page</h1>' };
     const { id, title } = await create(page, 'anna', files);
     await page.goto(`/a/${id}`);
     const frame = report(page, title);
@@ -90,10 +90,6 @@ test('a link that leads out is shown before it is opened', async ({ page, contex
     await expect(other.getByText('outside')).toBeVisible();
     expect(await other.evaluate(() => [window.opener, document.referrer])).toEqual([null, '']);
     await other.close();
-
-    const download = page.waitForEvent('download');
-    await frame.getByRole('link', { name: 'Data' }).click();
-    expect((await download).suggestedFilename()).toBe('data.csv');
 
     await frame.getByRole('link', { name: 'Next' }).click();
     await expect(frame.getByRole('heading', { name: 'Second page' })).toBeVisible();

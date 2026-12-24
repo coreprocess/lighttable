@@ -2,7 +2,7 @@
 
 use lighttable_core::{
     Error, Result, Timestamp,
-    access::{Person, Recipient, Right},
+    access::{Facts, Grant, Person, Recipient, Right},
     directory::DirectoryPerson,
 };
 use sqlx::FromRow;
@@ -10,7 +10,7 @@ use time::OffsetDateTime;
 
 use crate::{
     Db,
-    artifacts::{Query, bury, locked, set_grant},
+    artifacts::{Query, bury, facts_of, locked, set_grant},
     commit, principals,
 };
 
@@ -23,7 +23,7 @@ pub struct Overview {
     /// People who may edit it and still have an account.
     pub editors: Vec<Person>,
     pub is_open_to_people: bool,
-    /// How many can open it beside these editors: people with an account, groups, the organisation and crews.
+    /// How many can open it beside these editors (`Facts::others`).
     pub recipients: u32,
     pub changed_at: Timestamp,
     pub expires_at: Timestamp,
@@ -39,7 +39,6 @@ struct Row {
     editor_ids: Vec<String>,
     editor_names: Vec<String>,
     is_open: bool,
-    recipients: i64,
     changed_at: OffsetDateTime,
     expires_at: OffsetDateTime,
     bytes: i64,
@@ -52,7 +51,7 @@ impl Db {
         let (changed_at, id) = query.place();
         let rows: Vec<Row> = sqlx::query_as(
             "select a.id, a.title, a.creator_name, a.changed_at, a.expires_at,
-                 e.ids as editor_ids, e.names as editor_names, g.is_open, g.recipients,
+                 e.ids as editor_ids, e.names as editor_names, g.is_open,
                  (select coalesce(sum(size), 0)::bigint from blobs b
                   where b.artifact_id = a.id and b.state = 'stored') as bytes
              from artifacts a
@@ -62,17 +61,7 @@ impl Db {
                  from grants x join principals p on p.kind = x.kind and p.id = x.recipient_id
                  where x.artifact_id = a.id and x.kind = 'person' and x.access = 'edit' and p.gone_since is null) e
              cross join lateral (
-                 select exists (select from grants where artifact_id = a.id and kind <> 'crew') as is_open,
-                     count(*) - cardinality(e.ids) as recipients
-                 from (
-                     select x.kind, x.recipient_id from grants x
-                     where x.artifact_id = a.id and not exists (
-                         select from principals p
-                         where p.kind = x.kind and p.id = x.recipient_id and p.gone_since is not null)
-                     union select 'crew', s.crew_id from passes s
-                     where s.artifact_id = a.id and not exists (
-                         select from principals p
-                         where p.kind = s.from_kind and p.id = s.from_id and p.gone_since is not null)) o) g
+                 select exists (select from grants where artifact_id = a.id and kind <> 'crew') as is_open) g
              where a.expires_at > now() and strpos(lower(a.title), lower($1)) > 0
                and (not $2 or (g.is_open and cardinality(e.ids) = 0))
                and ($3::timestamptz is null or (a.changed_at, a.id) < ($3, $4))
@@ -86,7 +75,11 @@ impl Db {
         .fetch_all(&self.pool)
         .await
         .map_err(Error::internal)?;
+        let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
+        let mut connection = self.pool.acquire().await.map_err(Error::internal)?;
+        let facts = facts_of(&mut connection, &ids).await?;
         let overviews = rows.into_iter().map(|row| Overview {
+            recipients: facts.get(&row.id).map_or(0, Facts::others),
             id: row.id,
             title: row.title,
             creator_name: row.creator_name,
@@ -94,7 +87,6 @@ impl Db {
                 .map(|(id, name)| Person { id, name })
                 .collect(),
             is_open_to_people: row.is_open,
-            recipients: u32::try_from(row.recipients).unwrap_or_default(),
             changed_at: row.changed_at.into(),
             expires_at: row.expires_at.into(),
             bytes: row.bytes.unsigned_abs(),
@@ -103,14 +95,26 @@ impl Db {
     }
 
     /// Gives an artifact into the hands of a person. Editors without an account lose their right. An admin gets it
-    /// only when nobody else looks after it: they are not to open what others can share with them.
+    /// only when nobody else looks after it: they are not to open what others can share with them. A group may have
+    /// members who do, and what only agents can open is not left behind by anybody.
     pub async fn transfer(&self, admin_id: &str, id: &str, to: &DirectoryPerson) -> Result<()> {
         let mut tx = self.begin().await?;
         let artifact = locked(&mut tx, id).await?;
-        if to.id == admin_id && artifact.facts.has_editor() {
-            return Err(Error::conflict(
-                "Somebody looks after this artifact. Ask them to share it with you.",
-            ));
+        if to.id == admin_id {
+            let facts = &artifact.facts;
+            if !facts.is_open_to_people() {
+                return Err(Error::conflict(
+                    "Only agents can open this artifact so far. You can hand it to somebody else, not to yourself.",
+                ));
+            }
+            let is_group_editor = |grant: &Grant| {
+                grant.right == Right::Edit && matches!(grant.to, Recipient::Group(_))
+            };
+            if facts.has_editor() || facts.grants.iter().any(is_group_editor) {
+                return Err(Error::conflict(
+                    "Somebody else may edit this artifact. Ask them to share it with you.",
+                ));
+            }
         }
         principals::note(&mut *tx, "person", &to.id, &to.name, to.mail.as_deref()).await?;
         let person = Recipient::Person(to.id.clone());

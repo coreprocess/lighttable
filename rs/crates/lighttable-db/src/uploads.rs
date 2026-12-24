@@ -8,12 +8,12 @@ use lighttable_core::{
     path,
     terms::Limits,
 };
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgExecutor};
 
 use crate::{
     Asking, Db,
     artifacts::{Locked, locked},
-    commit,
+    commit, hash,
     links::{Link, replaced},
     versions::publish,
 };
@@ -28,6 +28,24 @@ pub(crate) fn file((path, size, sha256): (String, i64, String)) -> File {
         path,
         sha256,
     }
+}
+
+/// Names what a version holds, by the paths and checksums of its files in their order: other files, another digest.
+pub fn digest_of(files: &[File]) -> String {
+    let mut lines = String::new();
+    for File { path, sha256, .. } in files {
+        // no path has a line break
+        lines.push_str(&format!("{path}\n{sha256}\n"));
+    }
+    hash(&lines)
+}
+
+/// What the uploader says the version holds; what is absent is not compared.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Expected<'a> {
+    pub files: Option<u32>,
+    pub bytes: Option<u64>,
+    pub digest: Option<&'a str>,
 }
 
 /// How much a version holds: files and bytes.
@@ -88,6 +106,18 @@ async fn beside(tx: &mut PgConnection, version_id: &str, path: &str) -> Result<C
         files: u32::try_from(files).map_err(Error::internal)?,
         bytes: bytes.unsigned_abs(),
     })
+}
+
+async fn files_of(executor: impl PgExecutor<'_>, version_id: &str) -> Result<Vec<File>> {
+    let rows: Vec<(String, i64, String)> = sqlx::query_as(
+        "select f.path, b.size, b.sha256 from files f join blobs b on b.id = f.blob_id
+         where f.version_id = $1 order by f.path collate \"C\"",
+    )
+    .bind(version_id)
+    .fetch_all(executor)
+    .await
+    .map_err(Error::internal)?;
+    Ok(rows.into_iter().map(file).collect())
 }
 
 /// Names like these cannot be unpacked together.
@@ -252,15 +282,7 @@ impl Db {
 
     /// The files of a version, complete or not, by their paths.
     pub async fn files_of_version(&self, version_id: &str) -> Result<Vec<File>> {
-        let rows: Vec<(String, i64, String)> = sqlx::query_as(
-            "select f.path, b.size, b.sha256 from files f join blobs b on b.id = f.blob_id
-             where f.version_id = $1 order by f.path collate \"C\"",
-        )
-        .bind(version_id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(Error::internal)?;
-        Ok(rows.into_iter().map(file).collect())
+        files_of(&self.pool, version_id).await
     }
 
     /// A file of a version and the object that holds it.
@@ -282,14 +304,13 @@ impl Db {
     }
 
     /// Makes the uploaded files the current version, if it holds what the uploader says and nobody was faster.
-    /// `files` and `bytes` count all files of the version, also those it began with.
+    /// What is expected means all files of the version, also those it began with.
     /// Completing twice changes nothing.
     pub async fn complete(
         &self,
         asking: Asking<'_>,
         link: &Link,
-        files: Option<u32>,
-        bytes: Option<u64>,
+        expected: Expected<'_>,
     ) -> Result<Completed> {
         let mut tx = self.begin().await?;
         let (artifact, number, based_on) = draft_of(&mut tx, asking, link).await?;
@@ -304,14 +325,24 @@ impl Db {
                 is_new: false,
             });
         }
-        let is_expected = files.is_none_or(|files| files == content.files)
-            && bytes.is_none_or(|bytes| bytes == content.bytes);
+        let is_expected = expected.files.is_none_or(|files| files == content.files)
+            && expected.bytes.is_none_or(|bytes| bytes == content.bytes);
         if !is_expected || content.files == 0 {
             return Err(Error::conflict(format!(
                 "The new version holds {} files with {} bytes, not what you say. The manifest of the link lists them. \
                  Upload what is missing, then complete again.",
                 content.files, content.bytes
             )));
+        }
+        if let Some(expected) = expected.digest {
+            let files = files_of(&mut *tx, &link.version_id).await?;
+            let held = digest_of(&files);
+            if held != expected {
+                return Err(Error::conflict(
+                    "The new version holds other files than you say: something else uses the link, too. Compare them \
+                     with the manifest of the link, or start again with a new link.",
+                ));
+            }
         }
         if based_on != artifact.row.current_number {
             return Err(replaced(&mut tx, &link.artifact_id, artifact.row.current_number).await);
