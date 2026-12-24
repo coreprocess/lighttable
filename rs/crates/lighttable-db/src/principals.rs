@@ -1,0 +1,89 @@
+//! The names of people, groups and crews. They are kept so that lists need no directory.
+
+use std::time::Duration;
+
+use lighttable_core::{Error, Result, Timestamp, access::Recipient, directory::DirectoryPerson};
+use sqlx::PgExecutor;
+use time::OffsetDateTime;
+
+use crate::Db;
+
+/// Notes the name somebody has now. Who has no mail address yet is looked up soon.
+pub(crate) async fn note(
+    executor: impl PgExecutor<'_>,
+    kind: &str,
+    id: &str,
+    name: &str,
+    mail: Option<&str>,
+) -> Result<()> {
+    sqlx::query(
+        "insert into principals (kind, id, name, mail, checked_at)
+         values ($1, $2, $3, $4, case when $4 is null then 'epoch' else now() end)
+         on conflict (kind, id) do update set name = excluded.name, mail = coalesce(excluded.mail, principals.mail)
+         where (principals.name, principals.mail) is distinct from
+               (excluded.name, coalesce(excluded.mail, principals.mail))",
+    )
+    .bind(kind)
+    .bind(id)
+    .bind(name)
+    .bind(mail)
+    .execute(executor)
+    .await
+    .map_err(Error::internal)?;
+    Ok(())
+}
+
+impl Db {
+    pub async fn note_principal(
+        &self,
+        who: &Recipient,
+        name: &str,
+        mail: Option<&str>,
+    ) -> Result<()> {
+        note(&self.pool, who.kind(), who.id(), name, mail).await
+    }
+
+    pub async fn principal_name(&self, who: &Recipient) -> Result<Option<String>> {
+        sqlx::query_scalar("select name from principals where kind = $1 and id = $2")
+            .bind(who.kind())
+            .bind(who.id())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(Error::internal)
+    }
+
+    /// People something is shared with whom nobody looked up for `age`. Asking claims them, so that several pods do
+    /// not look up the same ones.
+    pub async fn claim_people_to_check(&self, age: Duration, limit: i64) -> Result<Vec<String>> {
+        let before: OffsetDateTime = (Timestamp::now() - age).into();
+        sqlx::query_scalar(
+            "update principals set checked_at = now() where kind = 'person' and id in (
+                 select p.id from principals p
+                 where p.kind = 'person' and p.checked_at < $1
+                   and exists (select from grants g where g.kind = 'person' and g.recipient_id = p.id)
+                 order by p.checked_at limit $2 for update skip locked)
+             returning id",
+        )
+        .bind(before)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(Error::internal)
+    }
+
+    /// What the directory says about a person; nothing when it does not have them any more.
+    pub async fn set_checked(&self, id: &str, found: Option<&DirectoryPerson>) -> Result<()> {
+        sqlx::query(
+            "update principals set name = coalesce($2, name), mail = coalesce($3, mail),
+                 gone_since = case when $2 is null then coalesce(gone_since, now()) end
+             where kind = 'person' and id = $1",
+        )
+        .bind(id)
+        .bind(found.map(|person| person.name.as_str()))
+        .bind(found.and_then(|person| person.mail.as_deref()))
+        .execute(&self.pool)
+        .await
+        .map_err(Error::internal)?;
+        Ok(())
+    }
+}

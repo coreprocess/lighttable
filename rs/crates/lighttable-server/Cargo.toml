@@ -1,0 +1,49 @@
+[package]
+name = "lighttable-server"
+description = "The Lighttable binary: HTTP API, sign-in, delivery of files, MCP server and web app hosting"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "lighttable"
+path = "src/main.rs"
+
+[dependencies]
+async_zip.workspace = true
+axum.workspace = true
+base64.workspace = true
+bytes.workspace = true
+futures.workspace = true
+jsonwebtoken.workspace = true
+lighttable-core.workspace = true
+lighttable-db.workspace = true
+lighttable-directory.workspace = true
+lighttable-openid.workspace = true
+lighttable-store.workspace = true
+percent-encoding.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+aws-lc-rs.workspace = true
+tower.workspace = true
+lighttable-db = { workspace = true, features = ["testing"] }
+sqlx.workspace = true

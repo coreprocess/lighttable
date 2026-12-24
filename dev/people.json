@@ -1,0 +1,10 @@
+{
+    "people": [
+        { "id": "anna", "name": "Anna Keller", "mail": "anna.keller@example.com" },
+        { "id": "ben", "name": "Ben Vogt", "mail": "ben.vogt@example.com" },
+        { "id": "carla", "name": "Carla Stein", "mail": "carla.stein@example.com" },
+        { "id": "dana", "name": "Dana Roth", "mail": "dana.roth@example.com", "is_admin": true },
+        { "id": "gus", "name": "Gus Guest", "mail": "gus@guest.example.org", "is_guest": true }
+    ],
+    "groups": [{ "id": "sales", "name": "Sales", "members": ["ben", "carla"] }]
+}

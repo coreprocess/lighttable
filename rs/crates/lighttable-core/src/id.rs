@@ -1,0 +1,67 @@
+//! Identifiers and secrets: random letters and digits.
+
+const ALPHABET: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const RANDOM_CHARS: usize = 24;
+/// 256 bits.
+pub const SECRET_CHARS: usize = 43;
+
+/// The kinds of things that have an identifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Artifact,
+    Version,
+    Blob,
+}
+
+impl Kind {
+    pub const fn prefix(self) -> &'static str {
+        match self {
+            Self::Artifact => "art_",
+            Self::Version => "ver_",
+            Self::Blob => "blob_",
+        }
+    }
+}
+
+/// A new identifier of the given kind.
+pub fn new_id(kind: Kind) -> String {
+    format!("{}{}", kind.prefix(), random_token(RANDOM_CHARS))
+}
+
+/// Whether the text can be an identifier of this kind: prefix, alphabet and a sensible length.
+pub fn is_id(kind: Kind, text: &str) -> bool {
+    text.strip_prefix(kind.prefix()).is_some_and(|rest| {
+        (8..=64).contains(&rest.len()) && rest.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    })
+}
+
+/// Random letters and digits from the operating system's generator; 24 of them carry 142 bits.
+pub fn random_token(length: usize) -> String {
+    let mut token = String::with_capacity(length);
+    while token.len() < length {
+        let mut bytes = [0_u8; 32];
+        getrandom::fill(&mut bytes).expect("the operating system provides random numbers");
+        for byte in bytes {
+            // 248 is the largest multiple of 62 below 256: larger values would favour some characters
+            if byte < 248 && token.len() < length {
+                token.push(char::from(ALPHABET[usize::from(byte % 62)]));
+            }
+        }
+    }
+    token
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_ids_are_recognised_by_their_kind() {
+        let id = new_id(Kind::Artifact);
+        assert!(is_id(Kind::Artifact, &id));
+        assert!(!is_id(Kind::Version, &id));
+        assert_ne!(id, new_id(Kind::Artifact));
+        assert!(!is_id(Kind::Artifact, "art_../../etc/passwd"));
+        assert!(!is_id(Kind::Artifact, "art_"));
+    }
+}

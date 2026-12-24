@@ -1,0 +1,3219 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Lighttable",
+    "description": "Files and folders with a title, an address, an end and rights. Every answer that is not a success carries an `ErrorBody`. A service with the app role `Lighttable.Service` says in the header `lighttable-acting` for whom it acts: percent-encoded JSON, `{\"person\": {\"id\", \"name\"}}` or `{\"crew\": {\"id\", \"name\", \"started_by\"?: {\"id\", \"name\"}}}`.",
+    "version": "1"
+  },
+  "paths": {
+    "/v1/admin/artifacts": {
+      "get": {
+        "summary": "All artifacts, the ones changed last first.",
+        "operationId": "overview",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Part of the title.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "without_person",
+            "in": "query",
+            "description": "Only what people can open and nobody with an account looks after.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The last artifact of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when absent, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_Overview"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/artifacts/{id}": {
+      "delete": {
+        "summary": "Deletes an artifact with all its versions, for good.",
+        "operationId": "delete_any",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "description": "For the log.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/artifacts/{id}/editor": {
+      "put": {
+        "summary": "Gives an artifact to a person, who may edit it from then on. Editors without an account lose their right.",
+        "operationId": "transfer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Transfer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/terms": {
+      "put": {
+        "summary": "Changes how long things stay. It counts for what is created, shared, replaced or extended from now on.",
+        "operationId": "set_terms",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Terms"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/artifacts": {
+      "get": {
+        "summary": "What the caller can open, the ones changed last first.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "view",
+            "in": "query",
+            "description": "Crews have one list, whatever is asked for.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "mine",
+                "shared",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Part of the title.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The last artifact of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when absent, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_Summary"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Creates an artifact without files; an upload link fills it. Without a completed upload it disappears after a few\nhours.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewArtifact"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Summary"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/artifacts/{id}": {
+      "get": {
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Details"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Deletes the artifact with all its versions, for good.",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "rename",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Rename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/artifacts/{id}/contacts": {
+      "get": {
+        "summary": "Whom somebody without access can ask for it: the people who may share the artifact. Its address is known only to\nthose who were given it.",
+        "operationId": "contacts",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_Contact"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/artifacts/{id}/extend": {
+      "post": {
+        "summary": "Moves the end.",
+        "operationId": "extend",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Extension"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/End"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/artifacts/{id}/grants": {
+      "put": {
+        "summary": "Gives somebody a right, or changes the one they have.",
+        "operationId": "share",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Share"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Takes a right away; from a crew also what it was given in messages.",
+        "operationId": "unshare",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`person`, `group`, `organisation` or `crew`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "description": "Not for the organisation.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/artifacts/{id}/links": {
+      "post": {
+        "summary": "A link for a program, valid for one hour and as long as the caller has the right. `spec/links.md` describes what\nprograms do with it.",
+        "operationId": "link",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Link"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/artifacts/{id}/versions": {
+      "get": {
+        "summary": "All versions, the newest first; for editors.",
+        "operationId": "versions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_Version"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/artifacts/{id}/versions/{number}": {
+      "delete": {
+        "summary": "Deletes an old version for good.",
+        "operationId": "delete_version",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/artifacts/{id}/versions/{number}/restore": {
+      "post": {
+        "summary": "Makes an old version the current one again, as a new version.",
+        "operationId": "restore",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Restored"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/artifacts/{id}/view": {
+      "post": {
+        "summary": "Opens a version for a browser: its files can be loaded without a header for some hours, as long as the person has\nthe right.",
+        "operationId": "view",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Look"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sight"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/crews/{crew_id}": {
+      "delete": {
+        "summary": "A crew was deleted. What only it could open is deleted, the rest stays with the others. Doing it again changes\nnothing.",
+        "operationId": "forget",
+        "parameters": [
+          {
+            "name": "crew_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/crews/{crew_id}/passes": {
+      "post": {
+        "summary": "Lets a crew use the artifacts whose addresses are in a message to it, as long as the sender can. Who acts is the\nsender. Doing it again changes nothing.",
+        "operationId": "pass",
+        "parameters": [
+          {
+            "name": "crew_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Message"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_Passed"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/directory": {
+      "get": {
+        "summary": "People and groups to share with.",
+        "operationId": "find",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Part of a name or a mail address, at least two characters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Found"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "operationId": "me",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reach": {
+      "post": {
+        "summary": "Which of these people and groups can open artifacts, before something is posted where they read.",
+        "operationId": "reach",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Audience"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_Reached"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in": {
+      "get": {
+        "summary": "How people sign in.",
+        "operationId": "sign_in_config",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInConfig"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/v1/terms": {
+      "get": {
+        "summary": "How long things stay.",
+        "operationId": "terms",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Terms"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body of every answer that is not a success.",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Address": {
+        "type": "object",
+        "required": [
+          "id",
+          "right"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The artifact's ID, from an address in the message."
+          },
+          "right": {
+            "$ref": "#/components/schemas/Right",
+            "description": "`edit` for the address for editing."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Audience": {
+        "type": "object",
+        "required": [
+          "artifacts"
+        ],
+        "properties": {
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Entra object IDs."
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Entra object IDs of groups."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Author": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Holder"
+          },
+          {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "Who did something, by the name they had then."
+      },
+      "Contact": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "mail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Details": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Summary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "files"
+            ],
+            "properties": {
+              "files": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/File"
+                }
+              }
+            }
+          }
+        ],
+        "description": "An artifact with its current files."
+      },
+      "DirectoryGroup": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "DirectoryPerson": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "mail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_guest": {
+            "type": "boolean",
+            "description": "Guests have an account here but do not belong to the organisation."
+          }
+        }
+      },
+      "End": {
+        "type": "object",
+        "required": [
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        }
+      },
+      "ErrorBody": {
+        "type": "object",
+        "description": "The body of every answer that is not a success.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          }
+        }
+      },
+      "ErrorDetail": {
+        "type": "object",
+        "required": [
+          "type",
+          "message"
+        ],
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/ErrorKind"
+          },
+          "message": {
+            "type": "string",
+            "description": "What went wrong, for the person who sent the request."
+          },
+          "ended_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "When the artifact expired or was deleted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ErrorKind": {
+        "type": "string",
+        "enum": [
+          "invalid_request_error",
+          "authentication_error",
+          "permission_error",
+          "not_found_error",
+          "conflict_error",
+          "expired_error",
+          "deleted_error",
+          "too_large_error",
+          "unavailable_error",
+          "api_error"
+        ]
+      },
+      "Extension": {
+        "type": "object",
+        "properties": {
+          "hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "From now on; as long as possible when absent.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "File": {
+        "type": "object",
+        "required": [
+          "path",
+          "size",
+          "media_type",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "media_type": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "description": "SHA-256 in hexadecimal digits."
+          }
+        }
+      },
+      "Found": {
+        "type": "object",
+        "required": [
+          "people",
+          "groups"
+        ],
+        "properties": {
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryPerson"
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryGroup"
+            }
+          }
+        }
+      },
+      "Grant": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Recipient"
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "right"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "mail": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "right": {
+                "$ref": "#/components/schemas/Right"
+              }
+            }
+          }
+        ]
+      },
+      "Holder": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The Entra object ID.",
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The Entra object ID."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "person"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The crew's ID in the service that runs it.",
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The crew's ID in the service that runs it."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "crew"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Who acts: a person, or the agents of a crew."
+      },
+      "Limits": {
+        "type": "object",
+        "description": "How much there may be; the configuration sets it.",
+        "required": [
+          "file_bytes",
+          "artifact_bytes",
+          "files"
+        ],
+        "properties": {
+          "file_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "artifact_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "files": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "Link": {
+        "type": "object",
+        "description": "A link for a program.",
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The address with the secret in it."
+          },
+          "expires_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version it reads, or the one an upload will replace.",
+            "minimum": 0
+          }
+        }
+      },
+      "List_Contact": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "mail": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "List_Overview": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "title",
+                "creator_name",
+                "editors",
+                "is_open_to_people",
+                "others",
+                "changed_at",
+                "expires_at",
+                "bytes"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "creator_name": {
+                  "type": "string"
+                },
+                "editors": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Person"
+                  },
+                  "description": "People who may edit it and still have an account."
+                },
+                "is_open_to_people": {
+                  "type": "boolean"
+                },
+                "others": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "How many others can open it: people, groups, the organisation and crews.",
+                  "minimum": 0
+                },
+                "changed_at": {
+                  "$ref": "#/components/schemas/Timestamp"
+                },
+                "expires_at": {
+                  "$ref": "#/components/schemas/Timestamp"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Of all versions together.",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
+      },
+      "List_Passed": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "outcome"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "$ref": "#/components/schemas/Outcome"
+                },
+                "right": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Right",
+                      "description": "What the crew may do now; at most what the sender may."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "artifact": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Details",
+                      "description": "The artifact as the sender sees it."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "List_Reached": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Who of the audience cannot open an artifact.",
+              "required": [
+                "id",
+                "outcome",
+                "people_without_access",
+                "groups_without_access"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "$ref": "#/components/schemas/Outcome",
+                  "description": "`given` when the caller can open it and the rest could be checked."
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "people_without_access": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "groups_without_access": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Groups it is not shared with as a whole; some of their members may still have access."
+                }
+              }
+            }
+          }
+        }
+      },
+      "List_Summary": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "title",
+                "address",
+                "created_at",
+                "changed_at",
+                "expires_at",
+                "creator",
+                "is_own",
+                "is_open_to_people",
+                "right",
+                "grants",
+                "passes"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "address": {
+                  "type": "string",
+                  "description": "Where people open it, and what agents are given."
+                },
+                "created_at": {
+                  "$ref": "#/components/schemas/Timestamp"
+                },
+                "changed_at": {
+                  "$ref": "#/components/schemas/Timestamp",
+                  "description": "When the title, the files or the recipients changed last."
+                },
+                "expires_at": {
+                  "$ref": "#/components/schemas/Timestamp"
+                },
+                "creator": {
+                  "$ref": "#/components/schemas/Author"
+                },
+                "is_own": {
+                  "type": "boolean",
+                  "description": "Whether it is listed as the asking person's own."
+                },
+                "is_open_to_people": {
+                  "type": "boolean",
+                  "description": "Whether people can open it; until then it is private to agents and ends sooner."
+                },
+                "current": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Version",
+                      "description": "Absent until something was uploaded."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "right": {
+                  "$ref": "#/components/schemas/Right",
+                  "description": "What the asking side may do."
+                },
+                "grants": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Grant"
+                  },
+                  "description": "Who can open it. Who may only read sees only what reaches themselves."
+                },
+                "passes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Pass"
+                  },
+                  "description": "Which crews were given it in messages; only for those who may edit."
+                }
+              }
+            }
+          }
+        }
+      },
+      "List_Version": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "number",
+                "by",
+                "created_at",
+                "files",
+                "bytes"
+              ],
+              "properties": {
+                "number": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "by": {
+                  "$ref": "#/components/schemas/Author"
+                },
+                "created_at": {
+                  "$ref": "#/components/schemas/Timestamp"
+                },
+                "files": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "How many files, and their size together.",
+                  "minimum": 0
+                },
+                "bytes": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "start_path": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The file that is shown first; absent when the list of files is."
+                },
+                "deleted_at": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Timestamp",
+                      "description": "When an old version is deleted; absent for the current one."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Look": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The current version when absent. Older ones are for editors.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "Me": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "is_admin",
+          "limits"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The Entra object ID, or the ID of a crew."
+          },
+          "name": {
+            "type": "string"
+          },
+          "is_admin": {
+            "type": "boolean"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          }
+        }
+      },
+      "Message": {
+        "type": "object",
+        "required": [
+          "crew_name",
+          "artifacts"
+        ],
+        "properties": {
+          "crew_name": {
+            "type": "string",
+            "description": "The crew that receives the message."
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Address"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewArtifact": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "keep_hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long it stays; as long as possible when absent.",
+            "minimum": 0
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A request that is repeated with the same key finds the artifact the first one created."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewLink": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Reads one version.",
+            "required": [
+              "direction"
+            ],
+            "properties": {
+              "version": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "The current one when absent. Older ones are for editors.",
+                "minimum": 0
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "read"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Fills one new version, which replaces the current one when it is complete.",
+            "required": [
+              "direction"
+            ],
+            "properties": {
+              "based_on": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "The version the caller knows. If it is not the current one any more, the link is refused.",
+                "minimum": 0
+              },
+              "keep_files": {
+                "type": "boolean",
+                "description": "Starts with the files of the current version instead of none."
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "upload"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "OpenPerson": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "is_admin"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "is_admin": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Outcome": {
+        "type": "string",
+        "enum": [
+          "given",
+          "no_access",
+          "ended",
+          "unknown",
+          "unavailable"
+        ]
+      },
+      "Overview": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "creator_name",
+          "editors",
+          "is_open_to_people",
+          "others",
+          "changed_at",
+          "expires_at",
+          "bytes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "creator_name": {
+            "type": "string"
+          },
+          "editors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Person"
+            },
+            "description": "People who may edit it and still have an account."
+          },
+          "is_open_to_people": {
+            "type": "boolean"
+          },
+          "others": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many others can open it: people, groups, the organisation and crews.",
+            "minimum": 0
+          },
+          "changed_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "expires_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of all versions together.",
+            "minimum": 0
+          }
+        }
+      },
+      "Pass": {
+        "type": "object",
+        "description": "What a crew may do because of an address in a message.",
+        "required": [
+          "crew_id",
+          "crew_name",
+          "from",
+          "from_name",
+          "right"
+        ],
+        "properties": {
+          "crew_id": {
+            "type": "string"
+          },
+          "crew_name": {
+            "type": "string"
+          },
+          "from": {
+            "$ref": "#/components/schemas/Holder",
+            "description": "Whose right it hangs on."
+          },
+          "from_name": {
+            "type": "string"
+          },
+          "right": {
+            "$ref": "#/components/schemas/Right"
+          }
+        }
+      },
+      "Passed": {
+        "type": "object",
+        "required": [
+          "id",
+          "outcome"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome"
+          },
+          "right": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Right",
+                "description": "What the crew may do now; at most what the sender may."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "artifact": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Details",
+                "description": "The artifact as the sender sees it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Person": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The Entra object ID."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "Reached": {
+        "type": "object",
+        "description": "Who of the audience cannot open an artifact.",
+        "required": [
+          "id",
+          "outcome",
+          "people_without_access",
+          "groups_without_access"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome",
+            "description": "`given` when the caller can open it and the rest could be checked."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "people_without_access": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "groups_without_access": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Groups it is not shared with as a whole; some of their members may still have access."
+          }
+        }
+      },
+      "Recipient": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "person"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A group of the directory, such as the one behind a team.",
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "A group of the directory, such as the one behind a team."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "group"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Everyone who belongs to the organisation. Guests do not.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "organisation"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "crew"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Whom something is shared with."
+      },
+      "Rename": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Restored": {
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number of the new version.",
+            "minimum": 0
+          }
+        }
+      },
+      "Right": {
+        "type": "string",
+        "enum": [
+          "read",
+          "edit"
+        ]
+      },
+      "Share": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Recipient"
+          },
+          {
+            "type": "object",
+            "required": [
+              "right"
+            ],
+            "properties": {
+              "right": {
+                "$ref": "#/components/schemas/Right"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The name of a crew, from the service that runs it."
+              }
+            }
+          }
+        ]
+      },
+      "Sight": {
+        "type": "object",
+        "description": "Where a browser finds the files of one version.",
+        "required": [
+          "base",
+          "expires_at",
+          "version",
+          "files"
+        ],
+        "properties": {
+          "base": {
+            "type": "string",
+            "description": "The files are at `<base>files/<path>`, all of them together at `<base>all.zip`. With `?download` a browser\nsaves a file instead of showing it."
+          },
+          "expires_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/File"
+            }
+          }
+        }
+      },
+      "SignInConfig": {
+        "type": "object",
+        "required": [
+          "sign_in",
+          "has_mcp"
+        ],
+        "properties": {
+          "sign_in": {
+            "$ref": "#/components/schemas/SignInMethod"
+          },
+          "has_mcp": {
+            "type": "boolean",
+            "description": "Whether local agents can connect over MCP."
+          }
+        }
+      },
+      "SignInMethod": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Microsoft Entra ID; the scope of the API is `api://<client_id>/access`.",
+            "required": [
+              "tenant_id",
+              "client_id",
+              "type"
+            ],
+            "properties": {
+              "tenant_id": {
+                "type": "string"
+              },
+              "client_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "entra"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Development: everyone says who they are, with `Bearer dev:<id>`.",
+            "required": [
+              "people",
+              "type"
+            ],
+            "properties": {
+              "people": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/OpenPerson"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "open"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "Summary": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "address",
+          "created_at",
+          "changed_at",
+          "expires_at",
+          "creator",
+          "is_own",
+          "is_open_to_people",
+          "right",
+          "grants",
+          "passes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string",
+            "description": "Where people open it, and what agents are given."
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "changed_at": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When the title, the files or the recipients changed last."
+          },
+          "expires_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "creator": {
+            "$ref": "#/components/schemas/Author"
+          },
+          "is_own": {
+            "type": "boolean",
+            "description": "Whether it is listed as the asking person's own."
+          },
+          "is_open_to_people": {
+            "type": "boolean",
+            "description": "Whether people can open it; until then it is private to agents and ends sooner."
+          },
+          "current": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Version",
+                "description": "Absent until something was uploaded."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "right": {
+            "$ref": "#/components/schemas/Right",
+            "description": "What the asking side may do."
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            },
+            "description": "Who can open it. Who may only read sees only what reaches themselves."
+          },
+          "passes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Pass"
+            },
+            "description": "Which crews were given it in messages; only for those who may edit."
+          }
+        }
+      },
+      "Terms": {
+        "type": "object",
+        "description": "What an admin sets.",
+        "required": [
+          "private_hours",
+          "shared_days",
+          "version_days"
+        ],
+        "properties": {
+          "private_hours": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Hours an artifact of agents stays while no person can open it.",
+            "minimum": 0
+          },
+          "shared_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days every other artifact stays, and how far ahead its end can be moved.",
+            "minimum": 0
+          },
+          "version_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days an old version stays after it was replaced.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "Timestamp": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "Transfer": {
+        "type": "object",
+        "required": [
+          "person_id",
+          "reason"
+        ],
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Who looks after the artifact from now on."
+          },
+          "reason": {
+            "type": "string",
+            "description": "For the log."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Version": {
+        "type": "object",
+        "required": [
+          "number",
+          "by",
+          "created_at",
+          "files",
+          "bytes"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "by": {
+            "$ref": "#/components/schemas/Author"
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "files": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many files, and their size together.",
+            "minimum": 0
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "start_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file that is shown first; absent when the list of files is."
+          },
+          "deleted_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "When an old version is deleted; absent for the current one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "entra": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "An access token of Microsoft Entra ID for this app"
+      }
+    }
+  },
+  "security": [
+    {
+      "entra": []
+    }
+  ]
+}

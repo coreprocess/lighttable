@@ -1,0 +1,28 @@
+[package]
+name = "lighttable-store"
+description = "The files themselves: Azure Blob Storage, or a directory of this machine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes.workspace = true
+futures.workspace = true
+lighttable-core.workspace = true
+object_store.workspace = true
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+aws-lc-rs.workspace = true
+base64.workspace = true
+httpdate.workspace = true
+reqwest.workspace = true

@@ -1,0 +1,10 @@
+*
+!db
+!rs
+!ts
+rs/target
+**/node_modules
+**/dist
+**/.turbo
+**/test-results
+**/playwright-report

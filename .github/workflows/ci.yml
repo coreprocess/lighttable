@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rs
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show # installs the toolchain of rs/rust-toolchain.toml
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rs
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The tests run against a real PostgreSQL and a blob storage.
+      - run: docker compose -f ../dev/compose.yaml up -d --wait
+      - run: cargo test --workspace --locked
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ts
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: ts/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.14.1
+          cache: pnpm
+          cache-dependency-path: ts/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  browsers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+        working-directory: rs
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rs
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: ts/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.14.1
+          cache: pnpm
+          cache-dependency-path: ts/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile && pnpm build
+        working-directory: ts
+      - run: pnpm --filter @this/lighttable-e2e exec playwright install --with-deps
+        working-directory: ts
+      - run: cargo build --locked -p lighttable-server
+        working-directory: rs
+      - run: |
+          dev/server.sh > server.log 2>&1 &
+          timeout 120 bash -c 'until curl -fs http://127.0.0.1:8080/readyz; do sleep 1; done'
+          cd ts && pnpm e2e
+      - if: failure()
+        run: cat server.log
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t lighttable:ci .
+      - run: docker run --rm lighttable:ci openapi | diff - spec/openapi.json

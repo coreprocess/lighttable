@@ -1,0 +1,153 @@
+# Lighttable on AKS with workload identity. Replace the values of `example.com`, the zero IDs and the versions, and
+# create the secret (below). README.md describes the Azure side.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lighttable
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lighttable
+  namespace: lighttable
+  annotations:
+    azure.workload.identity/client-id: 00000000-0000-0000-0000-000000000000
+    azure.workload.identity/tenant-id: 00000000-0000-0000-0000-000000000000
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lighttable
+  namespace: lighttable
+data:
+  PUBLIC_URL: https://lighttable.example.com
+  ENTRA_TENANT_ID: 00000000-0000-0000-0000-000000000000
+  ENTRA_CLIENT_ID: 00000000-0000-0000-0000-000000000000
+  BLOB_STORE: https://example.blob.core.windows.net/lighttable
+---
+# The secret comes from your secret store, or:
+#   kubectl -n lighttable create secret generic lighttable \
+#     --from-literal=DATABASE_URL='postgres://…?sslmode=verify-full' --from-literal=MASTER_KEY="$(openssl rand -base64 32)"
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lighttable
+  namespace: lighttable
+spec:
+  replicas: 2
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: lighttable
+  template:
+    metadata:
+      labels:
+        app: lighttable
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: lighttable
+      automountServiceAccountToken: false
+      # Uploads go on for up to 20 seconds when the pod is removed
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: lighttable
+          image: ghcr.io/coreprocess/lighttable:0.1.0
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: lighttable
+            - secretRef:
+                name: lighttable
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ ALL ]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: lighttable
+  namespace: lighttable
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: lighttable
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lighttable
+  namespace: lighttable
+spec:
+  selector:
+    app: lighttable
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# Everyone who uses Lighttable, the agents' sandboxes, and the programs that get links have to reach it.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: lighttable
+  namespace: lighttable
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    # Files are streamed in both directions, up to MAX_FILE_MB
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-body-size: 500m
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [ lighttable.example.com ]
+      secretName: lighttable-tls
+  rules:
+    - host: lighttable.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: lighttable
+                port:
+                  name: http

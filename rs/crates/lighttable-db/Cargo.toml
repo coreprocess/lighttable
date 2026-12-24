@@ -1,0 +1,33 @@
+[package]
+name = "lighttable-db"
+description = "PostgreSQL access of Lighttable (sqlx, runtime-checked queries)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# A database of its own for every test.
+testing = []
+
+[dependencies]
+aes-gcm.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+lighttable-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+lighttable-db = { path = ".", features = ["testing"] }
+tokio = { workspace = true, features = ["test-util"] }
+sqlx.workspace = true
