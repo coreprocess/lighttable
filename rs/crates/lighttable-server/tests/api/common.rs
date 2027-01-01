@@ -1,6 +1,6 @@
 //! A server with people, groups and files.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -19,7 +19,7 @@ use lighttable_server::{
 use lighttable_store::Store;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Value, json};
-use tokio::sync::Semaphore;
+use tokio::{net::TcpListener, sync::Semaphore};
 use tower::ServiceExt;
 
 /// Ada and Cleo are in Sales. Ben is in no group. Gus is a guest. Root is the admin.
@@ -251,6 +251,14 @@ impl Server {
             count.sum()
         }
         count(&self.files.0)
+    }
+
+    /// Serves the router on a port of this machine, as a pod does, and says where.
+    pub async fn listen(&self) -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let address = listener.local_addr().expect("an address");
+        tokio::spawn(axum::serve(listener, self.router.clone()).into_future());
+        address
     }
 
     pub async fn raw(&self, request: Request<Body>) -> Response {

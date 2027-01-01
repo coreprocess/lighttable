@@ -4,6 +4,10 @@ use axum::body::Body;
 use bytes::Bytes;
 use futures::stream;
 use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
 
 use crate::common::{Server, crew, each, local, person, text, to, token};
 
@@ -167,6 +171,58 @@ async fn a_link_ends_with_the_right_of_its_issuer() {
         .fetch(&format!("{read}/manifest.json"), &[])
         .await
         .refused(404);
+}
+
+/// Sends a `PUT` as a proxy does, the whole body before it reads, and returns what came back.
+async fn put_over_tcp(server: &Server, path: &str, head: &str, body: &[u8]) -> String {
+    let mut connection = TcpStream::connect(server.listen().await)
+        .await
+        .expect("the server listens");
+    let head = format!("PUT {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{head}\r\n");
+    connection
+        .write_all(head.as_bytes())
+        .await
+        .expect("the server takes the head");
+    connection
+        .write_all(body)
+        .await
+        .expect("the server takes the whole body");
+    let mut answer = String::new();
+    connection
+        .read_to_string(&mut answer)
+        .await
+        .expect("the server answers");
+    answer
+}
+
+#[tokio::test]
+async fn a_refused_file_is_read_to_its_end() {
+    let server = Server::new().await;
+    let ada = person("ada");
+    let id = server.draft(&ada, "Large").await;
+    let link = server.upload_link(&ada, &id).await;
+    let file = format!("{}/files/a", local(&link));
+    // more than a connection buffers: a proxy that is still sending when the connection closes never gets the answer
+    let large = vec![0; 16_000_000];
+    let announced = format!("Content-Length: {}\r\n", large.len());
+    let unknown = put_over_tcp(&server, "/l/unknown/files/a", &announced, &large).await;
+    assert!(unknown.starts_with("HTTP/1.1 404"), "{unknown}");
+    let too_large = put_over_tcp(&server, &file, &announced, &large).await;
+    assert!(too_large.starts_with("HTTP/1.1 413"), "{too_large}");
+    let nameless = format!("{}/files/", local(&link));
+    let nameless = put_over_tcp(&server, &nameless, &announced, &large).await;
+    assert!(nameless.starts_with("HTTP/1.1 400"), "{nameless}");
+    // the same without saying the size first
+    let mut pieces = format!("{:x}\r\n", large.len()).into_bytes();
+    pieces.extend_from_slice(&large);
+    pieces.extend_from_slice(b"\r\n0\r\n\r\n");
+    let in_pieces = "Transfer-Encoding: chunked\r\n";
+    let too_large = put_over_tcp(&server, &file, in_pieces, &pieces).await;
+    assert!(too_large.starts_with("HTTP/1.1 413"), "{too_large}");
+    // whoever asks first is told before it sends anything
+    let asking = format!("{announced}Expect: 100-continue\r\n");
+    let asked = put_over_tcp(&server, "/l/unknown/files/a", &asking, &[]).await;
+    assert!(asked.starts_with("HTTP/1.1 404"), "{asked}");
 }
 
 #[tokio::test]

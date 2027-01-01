@@ -1,15 +1,19 @@
 //! Links for programs, as `spec/links.md` describes them. Every use checks the right of whoever handed out the link.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
-    body::{Body, Bytes},
-    extract::{DefaultBodyLimit, Path, State, rejection::BytesRejection},
+    body::{Body, BodyDataStream, Bytes},
+    extract::{
+        DefaultBodyLimit, Path, State,
+        rejection::{BytesRejection, PathRejection},
+    },
     http::{HeaderMap, StatusCode, header},
     response::Response,
     routing::{get, post, put},
 };
+use futures::StreamExt;
 use lighttable_core::{Error, Timestamp, artifact::File, path, terms::Limits};
 use lighttable_db::{
     links::{Direction, Link},
@@ -28,6 +32,8 @@ use crate::{
 };
 
 const MAX_COMPLETE_BYTES: usize = 16 * 1024;
+/// A file that was refused is still read for this long.
+const REFUSED_PATIENCE: Duration = Duration::from_secs(30);
 
 pub fn router() -> Router<Arc<AppState>> {
     let files = put(upload).delete(remove).get(download);
@@ -154,19 +160,47 @@ async fn download(
     Ok(deliver(&state, delivery, &headers))
 }
 
-async fn nameless() -> ApiError {
+async fn nameless(headers: HeaderMap, body: Body) -> ApiError {
+    read_the_rest(&headers, &mut body.into_data_stream()).await;
     ApiError::invalid("The file has no name: PUT <link>/files/<path>.")
 }
 
 async fn upload(
     State(state): State<Arc<AppState>>,
-    path: Result<Path<(String, String)>, axum::extract::rejection::PathRejection>,
+    path: Result<Path<(String, String)>, PathRejection>,
     headers: HeaderMap,
     body: Body,
 ) -> ApiResult<(StatusCode, Json<File>)> {
+    let mut body = body.into_data_stream();
+    let answer = take(&state, path, &headers, &mut body).await;
+    if answer.is_err() {
+        read_the_rest(&headers, &mut body).await;
+    }
+    answer
+}
+
+/// Reads what is still coming of a file that was refused, and throws it away. Whoever is still sending when the
+/// connection closes sees it break and never gets the answer; behind a proxy that becomes a `500`.
+async fn read_the_rest(headers: &HeaderMap, body: &mut BodyDataStream) {
+    // whoever waits for a go-ahead has sent nothing, and reading would ask for it
+    if headers.contains_key(header::EXPECT) {
+        return;
+    }
+    let rest = async { while let Some(Ok(_)) = body.next().await {} };
+    if tokio::time::timeout(REFUSED_PATIENCE, rest).await.is_err() {
+        tracing::debug!("a refused file was not read to its end");
+    }
+}
+
+async fn take(
+    state: &AppState,
+    path: Result<Path<(String, String)>, PathRejection>,
+    headers: &HeaderMap,
+    body: &mut BodyDataStream,
+) -> ApiResult<(StatusCode, Json<File>)> {
     let Path((token, path)) =
         path.map_err(|_| ApiError::invalid("The path of a file is percent-encoded UTF-8."))?;
-    let Used { link, opened } = used(&state, &token, Some(Direction::Upload)).await?;
+    let Used { link, opened } = used(state, &token, Some(Direction::Upload)).await?;
     let limits = &state.config.limits;
     let too_large = || {
         ApiError::new(
@@ -193,7 +227,6 @@ async fn upload(
         .db
         .begin_file(asking, &link, &path, size, limits)
         .await?;
-    let body = body.into_data_stream();
     let written = state.store.put(&blob_id, body, limits.file_bytes);
     let written = tokio::time::timeout(UPLOAD_TIMEOUT, written).await;
     drop(turn);
@@ -217,7 +250,7 @@ async fn upload(
         sha256: written.sha256,
     };
     // the right may have ended while the file was on its way
-    let Used { link, opened } = match used(&state, &token, Some(Direction::Upload)).await {
+    let Used { link, opened } = match used(state, &token, Some(Direction::Upload)).await {
         Ok(used) => used,
         Err(error) => {
             state.db.abandon_file(&stored.blob_id).await?;
