@@ -79,3 +79,7 @@ Every answer that is not a success is JSON:
 | `429`, `5xx` | not available now, or the upload was interrupted | yes, after a pause; `Retry-After` can say how long |
 
 The message is written for the agent that handed out the link; pass it on.
+
+A file that is refused is still read to its end, for up to 30 seconds, so that the answer also arrives through a proxy
+that sends the whole file first. A program that sends `Expect: 100-continue`, as curl does for large files, gets the
+answer before it sends the file.
